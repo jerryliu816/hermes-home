@@ -104,6 +104,12 @@ hermes-home is stopped, the vision provider is down, or the machine is off, the
 `rest_command` fails quickly and the automation moves on. **Home Assistant never
 waits on this service, and nothing about your home's operation depends on it.**
 
+There is no retry, so a dropped connection loses the event. Home Assistant reuses
+idle connections, and hermes-home keeps them open for 75 seconds
+(`--timeout-keep-alive` in the `Dockerfile`) so that it is never the one to close
+a connection just as a webhook is sent. With uvicorn's default of 5 seconds this
+lost a Front Door event on 2026-12-30: Home Assistant logged `Server disconnected`.
+
 ## 5. `timestamp` must carry a UTC offset
 
 `now().isoformat()` in Home Assistant includes one. A timestamp without an offset

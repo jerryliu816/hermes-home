@@ -54,6 +54,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # --no-access-log: the app already logs each webhook with its client address,
 # and the 30s healthcheck would otherwise dominate the log.
+# --timeout-keep-alive: Home Assistant reuses idle connections. uvicorn's
+# default closes them after 5s, and a webhook sent just as that happens is lost
+# ("Server disconnected"). The client must be the one that lets go first.
 CMD ["uvicorn", "hermes_home.api.app:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8099", "--no-access-log", \
-     "--timeout-graceful-shutdown", "40"]
+     "--timeout-graceful-shutdown", "40", "--timeout-keep-alive", "75"]

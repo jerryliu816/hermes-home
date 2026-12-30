@@ -147,6 +147,8 @@ def serve() -> None:
         host=settings.host,
         port=settings.port,
         log_config=None,
+        # Matches the Dockerfile; the reason is explained there.
+        timeout_keep_alive=75,
     )
 
 
