@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Row, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_home.core.ids import new_uid
@@ -646,24 +646,29 @@ class SensorRepository:
 
     async def states_between(
         self, sensor_key: str, measurement: str, *, start: datetime, end: datetime
-    ) -> list[SensorState]:
-        """Rows that apply anywhere in [start, end], oldest first.
+    ) -> list[Row[tuple[datetime, float | None, str, str | None]]]:
+        """(started_at, value, status, unit) rows that apply in [start, end], oldest first.
+
+        Columns rather than entities: a year of one energy measurement is tens
+        of thousands of rows, and none of them is going to be modified.
 
         Includes the last row before ``start``: in a step function that row is
         what held at ``start``, and leaving it out would turn the opening of
         every window into a gap.
         """
         start, end = ensure_utc(start), ensure_utc(end)
-        base = select(SensorState).where(
-            SensorState.sensor_key == sensor_key, SensorState.measurement == measurement
-        )
-        carry_in = await self._session.scalar(
-            base.where(SensorState.started_at <= start)
-            .order_by(SensorState.started_at.desc())
-            .limit(1)
-        )
+        base = select(
+            SensorState.started_at, SensorState.value, SensorState.status, SensorState.unit
+        ).where(SensorState.sensor_key == sensor_key, SensorState.measurement == measurement)
+        carry_in = (
+            await self._session.execute(
+                base.where(SensorState.started_at <= start)
+                .order_by(SensorState.started_at.desc())
+                .limit(1)
+            )
+        ).first()
         inside = (
-            await self._session.scalars(
+            await self._session.execute(
                 base.where(SensorState.started_at > start, SensorState.started_at <= end).order_by(
                     SensorState.started_at
                 )

@@ -33,6 +33,7 @@ from pydantic import Field
 from hermes_home.api.deps import AppState
 from hermes_home.core.time import ensure_utc, now_utc, parse_ha_timestamp, to_display_tz
 from hermes_home.domain.dto import EventBrief
+from hermes_home.services.energy_service import PERIODS, EnergyService
 from hermes_home.services.event_service import MAX_LIMIT, EventService
 from hermes_home.services.sensor_service import SensorService
 from hermes_home.services.thermostat_service import ThermostatService
@@ -272,7 +273,9 @@ def register_tools(mcp: Any, state: AppState) -> None:
             "house?', 'Was a package delivered?', 'What happened while I was away?', "
             "'What camera activity occurred?'\n\n"
             "NOT for temperature, humidity or other sensor readings: use "
-            "home_list_sensors (now) or home_sensor_history (past) for those.\n\n"
+            "home_list_sensors (now) or home_sensor_history (past) for those. NOT for "
+            "solar, battery, grid or electricity use: home_energy_status (now) or "
+            "home_energy_history (past).\n\n"
             "Call this FIRST for such questions - do not inspect Home Assistant, "
             "containers, the filesystem, or the desktop to answer them. This is stored "
             "history; for the CURRENT state of a device, or to control one, use your "
@@ -685,7 +688,7 @@ def register_tools(mcp: Any, state: AppState) -> None:
         name="home_list_sensors",
         title="Current sensor readings",
         description=(
-            "THE TOOL for any temperature, humidity or battery question. Every "
+            "THE TOOL for any temperature, humidity or sensor-battery question. Every "
             "thermometer and other sensor, where it is, and its LATEST reading per "
             "measurement (temperature, humidity, battery...), with the configured target "
             "range and whether the reading is in it. Use for 'how warm is the gecko "
@@ -702,6 +705,8 @@ def register_tools(mcp: Any, state: AppState) -> None:
             "the user asks about 'the thermostat', use the kind: thermostat entry; "
             "for what it is set to or whether it is heating now, use "
             "home_thermostat_status.\n\n"
+            "Energy systems (solar, home battery, grid) are left out unless named, and "
+            "listed under energy_systems_omitted: use home_energy_status for those.\n\n"
             "For how a reading changed over time, or whether it left its range during "
             "a period, use home_sensor_history."
         ),
@@ -717,11 +722,24 @@ def register_tools(mcp: Any, state: AppState) -> None:
             keys, error = svc.resolve(sensor=sensor, zone=zone)
             if error:
                 return {"count": 0, "sensors": [], "error": error}
+            omitted: list[str] = []
+            if sensor is None:
+                keys, omitted = svc.set_aside_energy(keys)
             sensors = await svc.current(keys)
         logger.info("mcp.home_list_sensors", returned=len(sensors), sensor=sensor, zone=zone)
         return {
             "count": len(sensors),
             "sensors": sensors,
+            **(
+                {
+                    "energy_systems_omitted": omitted,
+                    # A model that starts here needs the next step, not a name.
+                    "hint": "For solar, home battery, grid or electricity use, call "
+                    "home_energy_status (now) or home_energy_history (kWh over a period).",
+                }
+                if omitted
+                else {}
+            ),
             "query_context": _date_context(state, now_utc()),
         }
 
@@ -742,7 +760,11 @@ def register_tools(mcp: Any, state: AppState) -> None:
             "was recorded; before_record: before history begins; not_yet_synced). An "
             "out_of_range list that is empty while unknown has spans means 'in range "
             "whenever it was known', not 'in range throughout' - say so. "
-            "out_of_range is null when no target range is configured."
+            "out_of_range is null when no target range is configured.\n\n"
+            "Also for the POWER (not energy) of an energy system over time - 'when did "
+            "we use the most power?' - and its battery level or grid connection; "
+            "home_energy_status lists the sensor key and measurements. For kWh use "
+            "home_energy_history."
         ),
     )
     async def home_sensor_history(
@@ -901,3 +923,120 @@ def register_tools(mcp: Any, state: AppState) -> None:
         )
         result["query_context"] = _date_context(state, now_utc())
         return result
+
+    # ----------------------------------------------------------------- #
+    # Energy -- read-only
+    # ----------------------------------------------------------------- #
+
+    def energy_service() -> EnergyService:
+        return EnergyService(
+            session_factory=state.session_factory,
+            settings=state.settings,
+            sensors=state.sensors,
+            ha_client=state.ha_client,
+        )
+
+    @tool(
+        name="home_energy_status",
+        title="Energy right now",
+        description=(
+            "THE TOOL for solar, home battery and grid RIGHT NOW: 'what is the battery "
+            "doing?', 'how much solar are we making?', 'how much power is the house "
+            "using?', 'are we on the grid?', 'how full is the Powerwall?', 'how much "
+            "solar is expected today or tomorrow?'\n\n"
+            "Read live from Home Assistant. power_w has one entry per direction, each "
+            "zero or more: solar, home, grid_import, grid_export, battery_charge, "
+            "battery_discharge. battery_level_percent, grid_connected, "
+            "solar_forecast_kwh, and other live values such as the operating mode "
+            "follow. A value that could not be read is null and named under problems "
+            "- say it is unknown, never zero.\n\n"
+            "today is energy so far today in kWh from stored history, up to its end "
+            "time (a few minutes ago). For any other period use home_energy_history. "
+            "history_measurements are the names home_sensor_history accepts for this "
+            "system, e.g. grid_connected to find outages (its out_of_range spans).\n\n"
+            "Read-only: nothing here changes the battery or its settings."
+        ),
+    )
+    async def home_energy_status(
+        system: Annotated[
+            str | None, Field(description="Energy system key, name or alias; omit for all.")
+        ] = None,
+    ) -> dict[str, Any]:
+        energy = energy_service()
+        keys, error = energy.resolve(system)
+        if error:
+            return {"count": 0, "systems": [], "error": error}
+        result = [await energy.status(k) for k in keys]
+        logger.info("mcp.home_energy_status", system=system, returned=len(result))
+        return {
+            "count": len(result),
+            "systems": result,
+            "query_context": _date_context(state, now_utc()),
+        }
+
+    @tool(
+        name="home_energy_history",
+        title="Energy over a period",
+        description=(
+            "THE TOOL for how much energy (kWh) over a past period: 'how much solar did "
+            "we make yesterday?', 'how much did we buy from the grid this week?', 'how "
+            "much did the house use last month?', 'how did solar compare with the "
+            "forecast?'\n\n"
+            "Returns kwh per flow (solar, home, grid_import, grid_export, "
+            "battery_charge, battery_discharge) for the whole window under total, and "
+            "for each hour, day, week or month under periods (local calendar). Use "
+            "these figures; do not add up periods yourself. Defaults to today so far. "
+            "For whole days, start and end at local midnight.\n\n"
+            "complete: false means part of that window is not known. The figure then "
+            "covers only known_from to known_to (under covers): give it with those "
+            "times, never as the full amount. kwh null means nothing is known, not "
+            "zero. partial: true marks a calendar period the window cuts short, such "
+            "as today.\n\n"
+            "self_powered_percent and solar_used_at_home_percent are estimates from "
+            "the totals. solar_forecast_kwh on a day is what was forecast just before "
+            "it began."
+        ),
+    )
+    async def home_energy_history(
+        start_time: Annotated[
+            str | None, Field(description="ISO 8601 with offset. Defaults to today's midnight.")
+        ] = None,
+        end_time: Annotated[str | None, Field(description="ISO 8601. Defaults to now.")] = None,
+        period: Annotated[
+            str, Field(description="auto, hour, day, week or month. auto suits the window.")
+        ] = "auto",
+        system: Annotated[
+            str | None, Field(description="Energy system key, name or alias; omit for all.")
+        ] = None,
+    ) -> dict[str, Any]:
+        now = now_utc()
+        end = _parse_time(end_time, field="end_time") or now
+        clamped = end > now
+        end = min(end, now)
+        start = _parse_time(start_time, field="start_time")
+        energy = energy_service()
+        if start is None:
+            start = energy.local_midnight(end)
+        elif start >= now:
+            return {"error": "the whole period is in the future", "systems": []}
+        if start > end:
+            raise ValueError("start_time must be before end_time")
+        if period not in PERIODS:
+            return {"error": f"period must be one of {', '.join(PERIODS)}", "systems": []}
+        keys, error = energy.resolve(system)
+        if error:
+            return {"error": error, "systems": []}
+        result = [await energy.history(k, start=start, end=end, period=period) for k in keys]
+        context = _date_context(state, now)
+        if clamped:
+            context["end_clamped_to_now"] = True
+        begins = [r["record_begins_at"] for r in result if r.get("record_begins_at")]
+        if not begins:
+            context["note"] = "No energy history is recorded yet."
+        elif all(parse_ha_timestamp(b) >= ensure_utc(end) for b in begins):
+            context["note"] = (
+                f"This period ends before energy history begins ({min(begins)}). Today is "
+                f"{context['today']}. If a recent period was meant, check the year and date."
+            )
+        logger.info("mcp.home_energy_history", system=system, period=period, returned=len(result))
+        return {"systems": result, "query_context": context}

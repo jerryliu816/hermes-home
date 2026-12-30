@@ -138,6 +138,20 @@ integration) is a sensor like the others, with two additions:
 
 `make thermostat-status` shows the same thing from the command line.
 
+### Solar, battery and grid
+
+The Powerwall 3 and solar (through HA's Energy dashboard entities) are also a
+sensor, with an `energy:` block:
+
+- **Now.** `home_energy_status` reads live from HA: power in each direction,
+  battery level, operating mode, grid connection and the solar forecast.
+- **Over time.** `home_energy_history` gives kWh per flow by hour, day, week or
+  month, and says which part of a period it actually knows.
+- **Outages.** Grid disconnections are spans in `home_sensor_history`.
+
+It is read-only: nothing here can change the battery. `make energy-status` shows
+it from the command line. See [docs/sensors.md](docs/sensors.md#energy-systems).
+
 ## What that buys you
 
 **Memory instead of alerts.** A month of events stays queryable. "How often does
@@ -326,8 +340,8 @@ deterministic mock. Point it at a real model only when you are ready.
 
 Secrets and deployment settings live in `.env` (gitignored). The non-secret
 description of the house — zones, how they connect, which camera watches what —
-lives in `config/home.yaml` and `config/cameras.yaml`. Thermometers and the
-thermostat live in `config/sensors.yaml`, which is optional: without it, nothing
+lives in `config/home.yaml` and `config/cameras.yaml`. Thermometers, the
+thermostat and the energy system live in `config/sensors.yaml`, which is optional: without it, nothing
 is synced and nothing can be set. A sensor's `thermostat:` block names the
 `climate.*` entity, the setpoint limits and the allowed modes:
 
@@ -532,7 +546,7 @@ model accepts it — that is what `hermes-home vision probe` is for.
 | [mcp-tools.md](docs/mcp-tools.md) | the tool contract Hermes depends on |
 | [home-assistant-setup.md](docs/home-assistant-setup.md) | automation and entity wiring |
 | [camera-event-images.md](docs/camera-event-images.md) | measured Eufy timing and resolution |
-| [sensors.md](docs/sensors.md) | thermometers and the thermostat: syncing, ranges, unknown spans, setting it safely |
+| [sensors.md](docs/sensors.md) | thermometers, the thermostat and energy: syncing, ranges, unknown spans, setting it safely |
 
 Notable tests: the end-to-end pipeline (`test_ingest_pipeline.py`), crash
 recovery and exactly-once semantics (`test_worker_recovery.py`), webhook
@@ -543,11 +557,12 @@ retry path (`test_ollama_pipeline.py`), and the provider-switch scripts
 
 ## MCP
 
-Hermes reaches the semantic history through twelve deterministic tools:
+Hermes reaches the semantic history through fourteen deterministic tools:
 `home_recent_events`, `home_search_events`, `home_get_event`, `home_list_zones`,
 `home_describe_home`, `home_summarize_activity`, `home_list_cameras`,
 `home_coverage`, `home_list_sensors`, `home_sensor_history`,
-`home_thermostat_status`, `home_set_thermostat`. None of them calls a language
+`home_thermostat_status`, `home_set_thermostat`, `home_energy_status`,
+`home_energy_history`. None of them calls a language
 model, and none is a passthrough to Home Assistant. `home_set_thermostat` is the
 only one that changes anything. It reaches only the configured thermostat,
 within its configured limits, and records every request. See
@@ -613,5 +628,6 @@ LAN address for Home Assistant — never `0.0.0.0`, and never to the internet.
 - [x] Local vision with Ollama, switchable with one command
 - [x] Sensor history (ThermoPro thermometers): ranges, night ranges, honest gaps
 - [x] Nest thermostat: setpoint and heating history, guarded setting
+- [x] Solar, battery and grid: live status, energy by period, outages
 - [ ] Incident correlation across zones
-- [ ] Powerwall / energy events
+- [ ] Grid-outage events and alerts

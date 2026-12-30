@@ -38,6 +38,11 @@ before any other approach:
   "Summarize today's activity."               -> home_summarize_activity
   "How many events this morning?"             -> home_summarize_activity
   "Which cameras are there / is X covered?"   -> home_describe_home
+  "How warm is the bedroom?"                  -> home_list_sensors
+  "Was it too cold last night?"               -> home_sensor_history
+  "What is the thermostat set to?"            -> home_thermostat_status
+  "What is the battery / solar doing?"        -> home_energy_status
+  "How much solar did we make yesterday?"     -> home_energy_history
 
 Answering these does NOT require inspecting Home Assistant, containers, logs,
 the filesystem, or the desktop, and does not require writing a script to reach
@@ -50,8 +55,9 @@ WHEN NOT TO USE THEM
   Controlling anything ("turn on the porch light")
                        -> your Home Assistant tools
 
-This server holds history only. It has no live device state and cannot control
-anything.
+This server holds history. Its only live reads are the thermostat and the energy
+system, and the only thing it can change is the thermostat (home_set_thermostat).
+It cannot change the battery, its reserve or its mode.
 
 READING RESULTS
 

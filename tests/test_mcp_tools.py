@@ -32,6 +32,8 @@ EXPECTED_TOOLS = {
     "home_sensor_history",
     "home_thermostat_status",
     "home_set_thermostat",
+    "home_energy_status",
+    "home_energy_history",
 }
 
 

@@ -30,6 +30,24 @@
 #                     time-weighted mean is then the share of time heating. A
 #                     state not listed is stored as unknown, never as 0.
 #
+#   every_minutes     5, 10, 15, 30 or 60. Store at most one value per interval, for
+#   (optional)        an entity that reports every few seconds: the average over the
+#                     interval, or for a `total` its reading at each boundary.
+#   total (optional)  true for a cumulative meter (lifetime kWh). Used through
+#                     energy.totals, and answered by how far it advanced.
+#
+# energy (optional): makes a sensor an energy system for home_energy_status and
+# home_energy_history. Values are measurement names of the same sensor.
+#   totals            flow -> measurement with `total: true`. Flows: solar, home,
+#                     grid_import, grid_export, battery_charge, battery_discharge.
+#                     Use the entities of HA's Energy dashboard, so both agree.
+#   power             flow -> power measurement. One per direction, never negative.
+#   battery_level, grid_connected (optional)
+#   forecast          today / remaining_today / tomorrow: lists, one measurement per
+#   (optional)        roof plane, summed. Leave out until the entities exist in HA.
+#   live (optional)   label -> entity, read live and not stored.
+#   Read-only: nothing can change the battery.
+#
 # thermostat (optional): makes a sensor settable through home_set_thermostat.
 #   entity            A climate.* entity.
 #   setpoint          {min, max}: the only setpoints Hermes may choose. Keep them
@@ -91,3 +109,58 @@ sensors:
         entity: climate.hallway
         attribute: hvac_action
         states: {heating: 1, idle: 0, off: 0, cooling: 0}
+
+  powerwall:
+    name: Powerwall
+    aliases: [home battery, solar, energy]
+    location: garage
+    energy:
+      totals:                            # cumulative kWh meters
+        solar: solar_energy
+        home: home_energy
+        grid_import: grid_import_energy
+        grid_export: grid_export_energy
+        battery_charge: battery_charge_energy
+        battery_discharge: battery_discharge_energy
+      power:
+        solar: solar_power
+        home: home_power
+        grid_import: grid_import_power
+        grid_export: grid_export_power
+        battery_charge: battery_charge_power
+        battery_discharge: battery_discharge_power
+      battery_level: battery_level
+      grid_connected: grid_connected
+      live:                              # shown by home_energy_status, not stored
+        operation_mode: select.powerwall_operation_mode
+        backup_reserve: number.powerwall_backup_reserve
+        backup_time_remaining: sensor.powerwall_backup_time_remaining
+      # Uncomment with the forecast measurements below. One name per roof plane.
+      # forecast:
+      #   today: [forecast_today]
+      #   remaining_today: [forecast_remaining]
+      #   tomorrow: [forecast_tomorrow]
+    measurements:
+      solar_energy: {entity: sensor.powerwall_solar_energy_produced, total: true, every_minutes: 15}
+      home_energy: {entity: sensor.powerwall_home_energy_consumed, total: true, every_minutes: 15}
+      grid_import_energy: {entity: sensor.powerwall_grid_energy_imported, total: true, every_minutes: 15}
+      grid_export_energy: {entity: sensor.powerwall_grid_energy_exported, total: true, every_minutes: 15}
+      battery_charge_energy: {entity: sensor.powerwall_battery_energy_charged, total: true, every_minutes: 15}
+      battery_discharge_energy: {entity: sensor.powerwall_battery_energy_discharged, total: true, every_minutes: 15}
+      solar_power: {entity: sensor.powerwall_solar_power, unit: W, every_minutes: 5}
+      home_power: {entity: sensor.powerwall_home_power, unit: W, every_minutes: 5}
+      grid_import_power: {entity: sensor.powerwall_grid_import_power, unit: W, every_minutes: 5}
+      grid_export_power: {entity: sensor.powerwall_grid_export_power, unit: W, every_minutes: 5}
+      battery_charge_power: {entity: sensor.powerwall_battery_charge_power, unit: W, every_minutes: 5}
+      battery_discharge_power: {entity: sensor.powerwall_battery_discharge_power, unit: W, every_minutes: 5}
+      battery_level:
+        entity: sensor.powerwall_battery_level
+      backup_reserve:
+        entity: number.powerwall_backup_reserve
+      grid_connected:                    # below 1 = an outage, listed under out_of_range
+        entity: binary_sensor.powerwall_grid_connected
+        states: {on: 1, off: 0}
+        range: {min: 1}
+      # forecast_today: {entity: sensor.energy_production_today}
+      # forecast_remaining: {entity: sensor.energy_production_today_remaining}
+      # forecast_tomorrow: {entity: sensor.energy_production_tomorrow}
