@@ -88,6 +88,8 @@ WEEK = timedelta(days=7)
 SIZES_MAX_AGE = timedelta(minutes=5)
 SPARKLINE_BUCKETS = 48
 RECENT_EVENTS = 10
+#: Of those, how many one source may take while others have events to show.
+RECENT_PER_SOURCE = 3
 TOP_TAGS = 8
 #: Beyond this many days, history is drawn by week: columns stay readable.
 MAX_DAILY_COLUMNS = 92
@@ -734,6 +736,37 @@ def _verdict(items: list[dict[str, Any]]) -> str:
 # --------------------------------------------------------------------------- #
 
 
+async def recent_events(
+    events: EventService, state: AppState, camera: str | None = None
+) -> list[dict[str, Any]]:
+    """The newest events: one camera's, or a share from every source."""
+    if camera is None:
+        found = await events.recent_shared(limit=RECENT_EVENTS, per_source=RECENT_PER_SOURCE)
+    else:
+        found = await events.search_events(camera=camera, limit=RECENT_EVENTS)
+    names = {k: c.name for k, c in state.cameras.cameras.items()}
+    return [
+        {
+            "occurred_at": _iso(e.occurred_at),
+            "camera": names.get(e.camera, e.camera) if e.camera else None,
+            "event_type": e.event_type,
+            "tags": e.tags,
+            "identified_people": e.identified_people,
+            "summary": e.summary,
+            "analysis_status": e.analysis_status,
+        }
+        for e in map(EventBrief.of, found)
+    ]
+
+
+async def build_camera_events(state: AppState, camera: str) -> dict[str, Any]:
+    async with session_scope(state.session_factory) as session:
+        events = EventService(
+            session, settings=state.settings, cameras=state.cameras, sensors=state.sensors
+        )
+        return {"camera": camera, "events": await recent_events(events, state, camera)}
+
+
 async def build_summary(state: AppState, checks: dict[str, dict[str, Any]]) -> dict[str, Any]:
     now = now_utc()
     settings = state.settings
@@ -765,28 +798,16 @@ async def build_summary(state: AppState, checks: dict[str, dict[str, Any]]) -> d
             storage = await _storage(state, repo, now)
             cameras = await _cameras(session, state, repo, await events.camera_health(), now)
             shown, readings = await _readings(session, state, now)
-            recent = [EventBrief.of(e) for e in await events.search_events(limit=RECENT_EVENTS)]
+            recent = await recent_events(events, state)
             items += camera_items(cameras)
             items += reading_items(readings)
             items += await _pipeline_items(session, state, repo, now)
             items += storage_items(storage, now)
-        names = {k: c.name for k, c in state.cameras.cameras.items()}
         result["data"] = {
             "storage": storage,
             "cameras": cameras,
             "readings": shown,
-            "recent_events": [
-                {
-                    "occurred_at": _iso(e.occurred_at),
-                    "camera": names.get(e.camera, e.camera) if e.camera else None,
-                    "event_type": e.event_type,
-                    "tags": e.tags,
-                    "identified_people": e.identified_people,
-                    "summary": e.summary,
-                    "analysis_status": e.analysis_status,
-                }
-                for e in recent
-            ],
+            "recent_events": recent,
         }
     items.sort(key=lambda i: i["severity"] != CRITICAL)  # stable: worst first
     return result | {"verdict": _verdict(items), "attention": items, "system": system}

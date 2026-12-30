@@ -9,6 +9,7 @@ const SVG = "http://www.w3.org/2000/svg";
 let zone; // display timezone, from the server
 let serverNow = new Date(); // ages are measured against the server's clock
 let range = "30d";
+let recentCamera = ""; // "" is every camera
 let lastGood = null;
 let history = null;
 
@@ -237,6 +238,21 @@ function renderCameras(cameras) {
     ]));
 }
 
+function renderRecentMenu(cameras) {
+  const menu = $("recent-camera");
+  const wanted = [["", "All cameras"], ...cameras.map((c) => [c.key, c.name]).sort((a, b) => a[1].localeCompare(b[1]))];
+  // Rebuilding would close an open menu, so only do it when the cameras changed.
+  if (JSON.stringify(wanted) !== JSON.stringify([...menu.options].map((o) => [o.value, o.text]))) {
+    menu.replaceChildren(...wanted.map(([key, name]) => el("option", { value: key }, name)));
+    if (!cameras.some((c) => c.key === recentCamera)) recentCamera = "";
+    menu.value = recentCamera;
+  }
+  menu.hidden = cameras.length < 2;
+  $("recent-note").hidden = menu.hidden || Boolean(recentCamera);
+  $("recent-note").textContent =
+    "Busy cameras are limited here so the others stay visible. Choose a camera to see more of its events.";
+}
+
 function renderRecent(events) {
   if (!events.length) {
     $("recent").replaceChildren(el("li", {}, "Nothing stored yet."));
@@ -399,6 +415,15 @@ async function loadHistory() {
   }
 }
 
+let allRecent = []; // comes with the summary; one camera's list is asked for
+async function loadRecent() {
+  const wanted = recentCamera;
+  const events = wanted
+    ? (await get(`/api/v1/dashboard/events?camera=${encodeURIComponent(wanted)}`)).events
+    : allRecent;
+  if (wanted === recentCamera) renderRecent(events); // else another was picked meanwhile
+}
+
 async function refresh() {
   try {
     const s = await get("/api/v1/dashboard/summary");
@@ -413,7 +438,9 @@ async function refresh() {
       renderStored(s.data.storage);
       renderReadings(s.data.readings);
       renderCameras(s.data.cameras);
-      renderRecent(s.data.recent_events);
+      renderRecentMenu(s.data.cameras);
+      allRecent = s.data.recent_events;
+      await loadRecent();
       await loadHistory();
     }
     lastGood = s.generated_at;
@@ -446,6 +473,19 @@ $("ranges").addEventListener("click", async (e) => {
     markRange();
   }
   $("history").classList.remove("busy");
+});
+
+$("recent-camera").addEventListener("change", async (e) => {
+  const before = recentCamera;
+  const picked = (recentCamera = e.target.value);
+  $("recent").classList.add("busy");
+  try {
+    await loadRecent();
+  } catch {
+    if (recentCamera === picked) e.target.value = recentCamera = before; // the list still shows it
+  }
+  $("recent").classList.remove("busy");
+  $("recent-note").hidden = Boolean(recentCamera);
 });
 
 let drawnWidth = 0;

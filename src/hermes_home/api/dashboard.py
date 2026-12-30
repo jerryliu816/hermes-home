@@ -21,7 +21,11 @@ from fastapi.responses import JSONResponse
 
 from hermes_home.api.deps import AppState, get_state
 from hermes_home.api.health import readiness_checks
-from hermes_home.services.dashboard_service import build_history, build_summary
+from hermes_home.services.dashboard_service import (
+    build_camera_events,
+    build_history,
+    build_summary,
+)
 from hermes_home.storage.engine import session_scope
 
 logger = structlog.get_logger(__name__)
@@ -137,6 +141,15 @@ async def history(
 ) -> JSONResponse:
     async with session_scope(state.session_factory) as session:
         return _json(await build_history(session, state.settings, range))
+
+
+@router.get("/api/v1/dashboard/events")
+async def camera_events(
+    state: Annotated[AppState, Depends(get_state)], camera: str
+) -> JSONResponse:
+    if camera not in state.cameras.cameras:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such camera")
+    return _json(await build_camera_events(state, camera))
 
 
 def _json(content: dict[str, Any]) -> JSONResponse:

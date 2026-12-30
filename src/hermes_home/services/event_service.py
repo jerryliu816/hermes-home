@@ -171,6 +171,11 @@ class EventService:
         )
         return [await self._to_view(e) for e in events]
 
+    async def recent_shared(self, *, limit: int, per_source: int) -> list[EventView]:
+        """The newest events, holding each source to ``per_source`` while others have any."""
+        events = await self._repo.recent_shared(limit=limit, per_source=per_source)
+        return [await self._to_view(e) for e in events]
+
     async def get_event(self, uid: str) -> EventView | None:
         event = await self._repo.get_by_uid(uid)
         return await self._to_view(event) if event else None
