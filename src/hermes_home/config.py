@@ -37,6 +37,13 @@ DEFAULT_CONFIG_DIR = Path("config")
 DEFAULT_ALEMBIC_INI = Path("alembic.ini")
 
 
+#: How long after an event a camera's reported person name still belongs to it.
+#: Measured on Eufy over ten days: 103 names, all within 8s of a trigger.
+IDENTITY_WINDOW_SECONDS = 10.0
+
+#: Extra time for Home Assistant's recorder to commit (every 5s by default).
+IDENTITY_SETTLE_SECONDS = 6.0
+
 #: Shortest accepted DASHBOARD_PASSWORD.
 MIN_DASHBOARD_PASSWORD = 12
 
@@ -270,13 +277,19 @@ class Settings(BaseSettings):
         return math.ceil(camera.freshness_wait_seconds / self.freshness_poll_interval_seconds)
 
     def analysis_budget_seconds_for(self, cameras: CamerasConfig) -> float:
-        """:attr:`analysis_budget_seconds`, with the slowest camera's freshness wait."""
+        """:attr:`analysis_budget_seconds`, with the slowest camera's freshness wait
+        and, when any camera reports names, the wait for one."""
         attempts = max(
             (self.freshness_attempts_for(c) for c in cameras.cameras.values()),
             default=self.freshness_poll_attempts,
         )
         freshness = attempts * self.freshness_poll_interval_seconds
-        return freshness + 2 * self.vision_timeout_seconds + 2.0 + 15.0
+        identity = (
+            IDENTITY_WINDOW_SECONDS + IDENTITY_SETTLE_SECONDS
+            if any(c.person_name_entity for c in cameras.cameras.values())
+            else 0.0
+        )
+        return freshness + 2 * self.vision_timeout_seconds + 2.0 + 15.0 + identity
 
     def mcp_host_allowlist(self) -> list[str]:
         """Host values the MCP endpoint accepts, with and without the port."""
@@ -475,6 +488,15 @@ class CameraConfig(BaseModel):
     #: guessing are re-asserted after it (see vision/prompts.py), so a context
     #: that tries to loosen them loses.
     vision_context: str | None = None
+    #: Where this camera's own system reports the name of a person it recognised,
+    #: e.g. ``sensor.front_door_person_name``. Setting it makes hermes-home store
+    #: names, so it is off unless stated. Leave it out and no name is ever read.
+    person_name_entity: str | None = None
+    #: Read the name from this attribute instead of the entity's state, for
+    #: integrations that report detections on an ``event.*`` entity.
+    person_name_attribute: str | None = None
+    #: Values that mean "nobody named", compared ignoring case.
+    person_name_ignore: list[str] = Field(default_factory=lambda: ["No Person", "Unknown Person"])
 
     @field_validator("event_image_strategy")
     @classmethod
@@ -490,6 +512,10 @@ class CameraConfig(BaseModel):
         if self.event_image_strategy == "camera_snapshot" and not self.camera_entity:
             raise ValueError(
                 f"camera {self.name!r} uses strategy 'camera_snapshot' but has no camera_entity"
+            )
+        if self.person_name_attribute and not self.person_name_entity:
+            raise ValueError(
+                f"camera {self.name!r} sets person_name_attribute without person_name_entity"
             )
         if self.health_healthy_states and not self.health_entity:
             # Otherwise the predicate would silently change how camera_entity is
@@ -562,12 +588,16 @@ def validate_home_and_cameras(home: HomeConfig, cameras: CamerasConfig) -> None:
 
 
 def validate_cameras_against_settings(settings: Settings, cameras: CamerasConfig) -> None:
-    """A per-camera freshness wait must still fit inside the ingest lease.
+    """Per-camera waits (freshness, person name) must still fit inside the ingest lease.
 
-    Only enforced when some camera sets its own wait, so a deployment that sets
-    none behaves exactly as before.
+    Only enforced when some camera sets one, so a deployment that sets none
+    behaves exactly as before.
     """
-    slow = {k: c for k, c in cameras.cameras.items() if c.freshness_wait_seconds is not None}
+    slow = {
+        k: c
+        for k, c in cameras.cameras.items()
+        if c.freshness_wait_seconds is not None or c.person_name_entity
+    }
     if not slow:
         return
     budget = settings.analysis_budget_seconds_for(cameras)
@@ -576,9 +606,9 @@ def validate_cameras_against_settings(settings: Settings, cameras: CamerasConfig
         raise ConfigError(
             f"INGEST_LEASE_SECONDS={settings.ingest_lease_seconds} does not exceed the "
             f"worst-case job time of {budget:.0f}s for camera {longest!r} (its "
-            "freshness_wait_seconds + 2 x VISION_TIMEOUT_SECONDS + retry delay + margin); "
-            "a slow job would be reclaimed and processed twice. Raise the lease or "
-            "shorten the wait."
+            "freshness wait + 2 x VISION_TIMEOUT_SECONDS + retry delay + margin, plus "
+            "the person-name wait if any camera sets person_name_entity); a slow job would "
+            "be reclaimed and processed twice. Raise the lease or shorten the wait."
         )
 
 

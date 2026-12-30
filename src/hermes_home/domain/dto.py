@@ -55,6 +55,17 @@ class EventView(BaseModel):
     received_at: datetime
 
     tags: list[str] = Field(default_factory=list)
+    identified_people: list[str] | None = Field(
+        default=None,
+        description=(
+            "Names the camera's own recognition reported, e.g. Eufy's. Not from the "
+            "vision model, and can be wrong. [] = nobody was named (NOT proof of a "
+            "stranger); null = no answer available."
+        ),
+    )
+    identity_source: str | None = Field(
+        default=None, description="Home Assistant entity that reported the names."
+    )
     summary: str | None = Field(
         default=None, description="One-line scene summary from the latest successful analysis."
     )
@@ -90,6 +101,13 @@ class EventBrief(BaseModel):
     occurred_at: datetime
     occurred_at_local: str
     tags: list[str] = Field(default_factory=list)
+    identified_people: list[str] | None = Field(
+        description=(
+            "Names the camera's own recognition reported, e.g. Eufy's. Not from the "
+            "vision model, and can be wrong. [] = nobody was named (NOT proof of a "
+            "stranger); null = no answer available."
+        ),
+    )
     summary: str | None
     person_count: int | None
     vehicle_count: int | None
@@ -119,6 +137,7 @@ class EventBrief(BaseModel):
             occurred_at=view.occurred_at,
             occurred_at_local=view.occurred_at_local,
             tags=view.tags,
+            identified_people=view.identified_people,
             summary=view.summary,
             person_count=observation.get("person_count"),
             vehicle_count=observation.get("vehicle_count"),
@@ -390,6 +409,12 @@ class ActivitySummary(BaseModel):
     by_zone: dict[str, int]
     by_camera: dict[str, int]
     by_tag: dict[str, int]
+    by_identified_person: dict[str, int] = Field(
+        description=(
+            "Events per person named by a camera's own recognition. Counts only the "
+            "times someone was recognised, so it is a minimum, not a full record."
+        )
+    )
     incident_count: int
     timeline: list[EventBrief]
     note: str | None = None

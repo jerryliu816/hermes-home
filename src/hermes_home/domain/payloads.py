@@ -22,6 +22,12 @@ class CameraEventPayload(BaseModel):
     trigger_entity: str | None = None
     event_image_entity: str | None = None
     camera_entity: str | None = None
+    #: Names the camera's own system reported (never the vision model). Null is
+    #: "no answer"; an empty list is "checked, nobody named". Events stored
+    #: before this field existed have no key, which reads as null.
+    identified_people: list[str] | None = None
+    #: The Home Assistant entity that made the claim.
+    identity_source: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

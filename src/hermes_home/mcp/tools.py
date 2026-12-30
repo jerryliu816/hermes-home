@@ -384,6 +384,10 @@ def register_tools(mcp: Any, state: AppState) -> None:
             "event_type matches by prefix, so 'camera.' matches every camera event. "
             "Tags are ANDed; available tags include person_present, package_present, "
             "vehicle_present, animal_present.\n\n"
+            "Use `person` for 'when did Alice get home?': it matches names the cameras' own "
+            "recognition reported. Recognition often misses people, so no match means "
+            "'not recognised', never 'was not here'; a match can also be wrong. Say the "
+            "camera identified them rather than stating it as certain.\n\n"
             "When the search is time-bounded AND filtered by camera or zone, a `coverage` "
             "block reports whether those cameras were working across that period. An "
             "empty event list with coverage.complete false or null does NOT mean nothing "
@@ -407,6 +411,10 @@ def register_tools(mcp: Any, state: AppState) -> None:
         tags: Annotated[
             list[str] | None, Field(description="All listed tags must be present.")
         ] = None,
+        person: Annotated[
+            str | None,
+            Field(description="Name reported by a camera's recognition; full name, any case."),
+        ] = None,
         limit: Annotated[int, Field(ge=1, le=MAX_LIMIT)] = 50,
     ) -> dict[str, Any]:
         start = _parse_time(start_time, field="start_time")
@@ -423,6 +431,7 @@ def register_tools(mcp: Any, state: AppState) -> None:
                 zone=zone,
                 event_type=event_type,
                 tags=tags,
+                person=person,
                 limit=limit,
             )
             operational = await _coverage_blocks(
@@ -435,11 +444,18 @@ def register_tools(mcp: Any, state: AppState) -> None:
             camera=camera,
             zone=zone,
             event_type=event_type,
+            by_person=person is not None,
         )
         result: dict[str, Any] = {
             "count": len(events),
             "events": [EventBrief.of(e).model_dump(mode="json") for e in events],
         }
+        if person and not events:
+            result["hint"] = (
+                "No event in this search names that person. Cameras recognise people only "
+                "some of the time, so this does not show they were absent. Search again "
+                "without `person` to see unidentified people."
+            )
         coverage = _coverage_note(state, zone)
         if coverage:
             result["field_of_view"] = coverage

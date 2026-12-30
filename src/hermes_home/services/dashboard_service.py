@@ -770,6 +770,7 @@ async def build_summary(state: AppState, checks: dict[str, dict[str, Any]]) -> d
                     "camera": names.get(e.camera, e.camera) if e.camera else None,
                     "event_type": e.event_type,
                     "tags": e.tags,
+                    "identified_people": e.identified_people,
                     "summary": e.summary,
                     "analysis_status": e.analysis_status,
                 }

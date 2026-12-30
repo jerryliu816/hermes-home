@@ -10,7 +10,9 @@ silently corrupt every aggregate the first time someone forgot to filter it.
 
 **The schema is the privacy policy.** ``extra="forbid"`` plus the absence of any
 name or identity field means the model has nowhere to record "this is Jerry"
-even if it tries. A schema constraint outlives a prompt instruction.
+even if it tries. A schema constraint outlives a prompt instruction. (Names a
+camera system reports by itself are stored on the event, never here; see
+``ingest/identity.py``.)
 """
 
 from __future__ import annotations

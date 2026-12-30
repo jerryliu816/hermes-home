@@ -291,6 +291,7 @@ class EventRepository:
         zone_id: int | None = None,
         source_entity_id: str | None = None,
         tags: list[str] | None = None,
+        person: str | None = None,
         limit: int = 50,
     ) -> list[Event]:
         """Time-range query with the filters the MCP tools expose."""
@@ -310,6 +311,18 @@ class EventRepository:
                 stmt = stmt.where(
                     Event.id.in_(select(EventTag.event_id).where(EventTag.tag == tag))
                 )
+        if person:
+            # Kept in the payload, not a column: names are camera-specific, and
+            # `events` knows nothing about cameras. A missing or null list
+            # yields no rows here, so "no answer" never matches a name.
+            named = func.json_each(Event.payload, "$.identified_people").table_valued("value")
+            stmt = stmt.where(
+                select(1)
+                .select_from(named)
+                .where(func.lower(named.c.value) == func.lower(person.strip()))
+                .correlate(Event)
+                .exists()
+            )
         stmt = stmt.order_by(Event.occurred_at.desc()).limit(limit)
         return list((await self._session.scalars(stmt)).all())
 

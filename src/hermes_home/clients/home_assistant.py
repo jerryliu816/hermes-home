@@ -280,7 +280,13 @@ class HomeAssistantClient:
         return history
 
     async def get_attribute_history(
-        self, entity_id: str, attribute: str, *, start: datetime, end: datetime | None = None
+        self,
+        entity_id: str,
+        attribute: str,
+        *,
+        start: datetime,
+        end: datetime | None = None,
+        collapse: bool = True,
     ) -> list[tuple[datetime, str]]:
         """Recorded ``(changed_at, value)`` pairs for one attribute, oldest first.
 
@@ -288,6 +294,9 @@ class HomeAssistantClient:
         attribute is not in a minimal response. Only changes to *this*
         attribute are returned; an absent or null value reads ``"unknown"``,
         and an unavailable entity reads ``"unavailable"``.
+
+        ``collapse=False`` keeps repeats. For an ``event.*`` entity every entry
+        is a separate occurrence, so the same value twice is two events.
         """
         params = {"filter_entity_id": entity_id, "significant_changes_only": "0"}
         if end is not None:
@@ -313,6 +322,8 @@ class HomeAssistantClient:
                     value = "unknown" if attr is None else str(attr)
                 history.append((at, value))
         history.sort(key=lambda item: item[0])
+        if not collapse:
+            return history
         collapsed: list[tuple[datetime, str]] = []
         for at, value in history:
             if not collapsed or collapsed[-1][1] != value:

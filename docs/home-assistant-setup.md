@@ -215,6 +215,32 @@ garage_left:
   event_image_entity: image.driveway_event_image
 ```
 
+## Names from the camera's own recognition (optional)
+
+If your camera system recognises people, hermes-home can store the name it
+reports. No automation changes: like the sensors below, it is read from Home
+Assistant's recorder with the existing token. Add the entity to the camera in
+`config/cameras.yaml` and restart:
+
+```yaml
+front_door:
+  person_name_entity: sensor.front_door_person_name
+```
+
+- Read [what this adds to the record](threat-model.md#privacy) first.
+- Keep the entity in the recorder (the default); its history is what is read.
+- `No Person` and `Unknown Person` are treated as no name. Set
+  `person_name_ignore` if yours uses other words.
+- If the name is an attribute of an `event.*` entity, also set
+  `person_name_attribute`, e.g. `person_name`.
+- An event can be stored up to 16 seconds after it happens, so that a late name
+  is not missed. Image analysis usually takes that long anyway.
+
+Measured on Eufy over ten days: names appeared within 8 seconds of the trigger
+and cleared about 10 seconds later, so hermes-home looks from 3 seconds before
+an event to 10 seconds after. Two events seconds apart on one camera can both
+get the same name.
+
 ## Sensors (thermometers and the like)
 
 Sensors need **no automation and no `rest_command`**: hermes-home reads their

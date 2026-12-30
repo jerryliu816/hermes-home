@@ -67,7 +67,8 @@ are different claims and the distinction is preserved end to end.
 
 `home_recent_events`, `home_search_events` and the `timeline` of
 `home_summarize_activity` return each event as a brief: `uid`, `event_type`,
-`camera`, `zone`, `occurred_at` / `occurred_at_local`, `tags`, `summary`, the
+`camera`, `zone`, `occurred_at` / `occurred_at_local`, `tags`,
+`identified_people`, `summary`, the
 `person_count` / `vehicle_count` / `animal_count` / `package_present` values
 (explicit `null` when unknown), `analysis_status`, `analyzed_by`
 (`provider/model`), `duplicate_count` and `incident_uid`. `home_get_event`
@@ -86,11 +87,25 @@ cut. Text content is single-line JSON.
 
 Events in the last N minutes, newest first. The "what just happened" tool.
 
-### `home_search_events(start_time, end_time, camera, zone, event_type, tags, limit=50)`
+### `home_search_events(start_time, end_time, camera, zone, event_type, tags, person, limit=50)`
 
 Time-range search. Times are ISO 8601 **with a UTC offset** — an offsetless
 timestamp is rejected rather than guessed at. `event_type` matches by prefix, so
-`camera.` matches every camera event. `tags` is an AND.
+`camera.` matches every camera event. `tags` is an AND. `person` matches a whole
+name in `identified_people`, ignoring case.
+
+`identified_people` holds names a camera's own recognition reported:
+
+| | |
+|---|---|
+| `["Jerry"]` | the camera named Jerry; it can be wrong |
+| `[]` | the camera was checked and named nobody — **not** proof of a stranger |
+| `null` | no answer: names are off for this camera, the lookup failed, or the event predates the feature |
+
+Recognition misses people often, so an empty search by name means "not
+recognised", never "was not here". The result carries a `hint` saying so.
+`home_get_event` adds `identity_source`, the entity that reported the name, and
+`home_summarize_activity` adds `by_identified_person`.
 
 ### `home_get_event(uid)`
 
@@ -336,9 +351,10 @@ does — it volunteered that a mock provider produced the reading above.
 
 ## Privacy
 
-Observations describe appearance, never identity. There is no facial
-recognition, no biometric matching, no plate database, and no persistent identity
-across events. The `SceneObservation` schema is `extra="forbid"` and contains no
+Observations describe appearance, never identity. hermes-home does no facial
+recognition and no biometric matching, and keeps no plate database. Names appear
+only in `identified_people`, and only for cameras set to store what their own
+system reports; see [threat-model.md](threat-model.md#privacy). The `SceneObservation` schema is `extra="forbid"` and contains no
 identity field, so a model has nowhere to record one even if it tried.
 
 Event images are analyzed and discarded; only the derived observation, a content

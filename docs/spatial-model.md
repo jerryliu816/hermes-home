@@ -182,7 +182,8 @@ Deterministic set lookups, no inference:
 
 No pathfinding, camera field-of-view geometry, trajectory estimation,
 probabilistic transition models, cross-camera identity matching, facial
-recognition, or biometric identity. Correlation groups events by *same zone
+recognition, or biometric identity. (A name a camera system reports is stored on
+its event, but nothing here uses it.) Correlation groups events by *same zone
 within a time window* and nothing more.
 
 ## Adding geometry later
