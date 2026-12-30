@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import func, select
+import pytest
+from sqlalchemy import func, select, text
 
 from hermes_home.core.ids import delivery_key
 from hermes_home.core.time import now_utc
@@ -217,6 +218,53 @@ async def test_raw_body_retention_keeps_metadata(session_factory, settings) -> N
         assert delivery.delivery_key
         assert delivery.correlation_id
         assert delivery.status
+
+
+async def test_pruned_raw_bodies_are_not_pruned_again(session_factory) -> None:
+    """The second sweep finds nothing: a cleared row is never rewritten."""
+    from hermes_home.ingest.retention import prune_raw_bodies
+
+    uid = await _enqueue(session_factory)
+    async with session_scope(session_factory) as session:
+        delivery = await DeliveryRepository(session).get_by_uid(uid)
+        delivery.received_at = now_utc() - timedelta(days=30)
+
+    assert await prune_raw_bodies(session_factory, retention_days=14) == 1
+    assert await prune_raw_bodies(session_factory, retention_days=14) == 0
+
+
+@pytest.mark.parametrize(
+    ("stored", "sqlite_type"),
+    [("'null'", "text"), ("NULL", "null")],
+    ids=["json-null", "sql-null"],
+)
+async def test_already_cleared_raw_bodies_are_skipped(session_factory, stored, sqlite_type) -> None:
+    """Rows cleared earlier are left alone, whichever kind of null they hold."""
+    from hermes_home.ingest.retention import prune_raw_bodies
+
+    cleared = await _enqueue(session_factory, now_utc() - timedelta(days=31))
+    full = await _enqueue(session_factory, now_utc() - timedelta(days=30))
+    async with session_scope(session_factory) as session:
+        for uid in (cleared, full):
+            delivery = await DeliveryRepository(session).get_by_uid(uid)
+            delivery.received_at = now_utc() - timedelta(days=30)
+        await session.flush()
+        await session.execute(
+            text(f"UPDATE event_deliveries SET raw_body = {stored} WHERE uid = :uid"),
+            {"uid": cleared},
+        )
+        kind = await session.scalar(
+            text("SELECT typeof(raw_body) FROM event_deliveries WHERE uid = :uid"),
+            {"uid": cleared},
+        )
+        assert kind == sqlite_type
+
+    assert await prune_raw_bodies(session_factory, retention_days=14) == 1, "only the full row"
+    assert await prune_raw_bodies(session_factory, retention_days=14) == 0
+
+    async with session_scope(session_factory) as session:
+        for uid in (cleared, full):
+            assert (await DeliveryRepository(session).get_by_uid(uid)).raw_body is None
 
 
 async def test_recent_raw_bodies_are_kept(session_factory) -> None:

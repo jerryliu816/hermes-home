@@ -37,6 +37,10 @@ DEFAULT_CONFIG_DIR = Path("config")
 DEFAULT_ALEMBIC_INI = Path("alembic.ini")
 
 
+#: Shortest accepted DASHBOARD_PASSWORD.
+MIN_DASHBOARD_PASSWORD = 12
+
+
 class Settings(BaseSettings):
     """Environment-driven settings. Secrets live here and nowhere else."""
 
@@ -200,6 +204,10 @@ class Settings(BaseSettings):
     #: MCP client connects across the network.
     mcp_allowed_hosts: str = ""
 
+    #: Password for the admin dashboard at /dashboard (user name "admin").
+    #: Empty means the dashboard does not exist: every route answers 404.
+    dashboard_password: str = ""
+
     home_name: str = "Home"
     config_dir: Path = DEFAULT_CONFIG_DIR
     alembic_ini: Path = DEFAULT_ALEMBIC_INI
@@ -299,6 +307,18 @@ class Settings(BaseSettings):
                 "missing required configuration: " + ", ".join(missing) + ". See .env.example."
             )
         self.validate_ollama_selection()
+
+    def validate_dashboard_password(self) -> None:
+        """Refuse a password too weak for a page the whole LAN can reach.
+
+        A plain check rather than a pydantic validator: a pydantic error quotes
+        the rejected input, which would print the password into the log.
+        """
+        if self.dashboard_password and len(self.dashboard_password) < MIN_DASHBOARD_PASSWORD:
+            raise ConfigError(
+                f"DASHBOARD_PASSWORD must be at least {MIN_DASHBOARD_PASSWORD} characters "
+                "(leave it empty to turn the dashboard off)"
+            )
 
     def validate_ollama_selection(self) -> None:
         """Checks that make choosing Ollama a deliberate, workable act.

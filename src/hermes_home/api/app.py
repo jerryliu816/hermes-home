@@ -14,7 +14,7 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from hermes_home.api import health, webhooks
+from hermes_home.api import dashboard, health, webhooks
 from hermes_home.api.deps import AppState
 from hermes_home.clients.home_assistant import HomeAssistantClient
 from hermes_home.config import (
@@ -140,6 +140,7 @@ async def build_state(settings: Settings, *, start_worker: bool = True) -> AppSt
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    settings.validate_dashboard_password()
     configure_logging(level=settings.log_level, fmt=settings.log_format)
 
     @asynccontextmanager
@@ -214,6 +215,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(webhooks.router)
+    app.include_router(dashboard.router)
     _mount_mcp(app, settings)
     return app
 

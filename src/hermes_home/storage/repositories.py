@@ -12,7 +12,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Row, delete, func, or_, select, update
+from sqlalchemy import JSON, Integer, Row, cast, delete, func, or_, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_home.core.ids import new_uid
@@ -173,9 +174,12 @@ class DeliveryRepository:
         problem diagnosable months later. Only the payload goes.
         """
         cutoff = now_utc() - timedelta(days=older_than_days)
+        # Assigning None to a JSON column stores JSON 'null', not SQL NULL, so
+        # IS NOT NULL would match cleared rows forever. This skips both kinds:
+        # JSON null is equal, and SQL NULL compares as unknown.
         result = await self._session.execute(
             update(EventDelivery)
-            .where(EventDelivery.received_at < cutoff, EventDelivery.raw_body.is_not(None))
+            .where(EventDelivery.received_at < cutoff, EventDelivery.raw_body != JSON.NULL)
             .values(raw_body=None)
         )
         return result.rowcount or 0
@@ -714,3 +718,156 @@ class ThermostatRepository:
                 )
             ).all()
         )
+
+
+#: Width of a history bucket. Every timezone's midnight falls on a quarter
+#: hour, so buckets this size fold exactly into local days.
+BUCKET_SECONDS = 900
+
+
+class DashboardRepository:
+    """Aggregates over everything stored, for the admin dashboard. Read-only."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def table_bytes(self) -> dict[str, int] | None:
+        """Bytes per table, its indexes included. None if SQLite cannot say.
+
+        ``dbstat`` is a compile-time option, absent from some SQLite builds.
+        """
+        try:
+            rows = await self._session.execute(
+                text(
+                    "SELECT COALESCE(m.tbl_name, s.name), SUM(s.pgsize) "
+                    "FROM dbstat s LEFT JOIN sqlite_master m ON m.name = s.name "
+                    "GROUP BY 1"
+                )
+            )
+        except OperationalError:
+            return None
+        return {name: int(size) for name, size in rows}
+
+    async def table_stats(
+        self, model: Any, moment: Any | None, *, since: datetime
+    ) -> dict[str, Any]:
+        """Row count, and when ``moment`` is given its extent and recent additions."""
+        if moment is None:
+            rows = await self._session.scalar(select(func.count()).select_from(model))
+            return {"rows": rows or 0, "oldest": None, "newest": None, "recent": None}
+        count, oldest, newest, recent = (
+            await self._session.execute(
+                select(
+                    func.count(),
+                    func.min(moment),
+                    func.max(moment),
+                    func.count().filter(moment >= ensure_utc(since)),
+                ).select_from(model)
+            )
+        ).one()
+        return {"rows": count, "oldest": oldest, "newest": newest, "recent": recent}
+
+    async def delivery_buckets(self, *, start: datetime) -> list[tuple[int, str | None, int]]:
+        """(bucket start as a Unix time, disposition, count) since ``start``."""
+        bucket = cast(func.strftime("%s", EventDelivery.received_at), Integer).op("/")(
+            BUCKET_SECONDS
+        )
+        rows = await self._session.execute(
+            select(bucket, EventDelivery.disposition, func.count())
+            .where(EventDelivery.received_at >= ensure_utc(start))
+            .group_by(bucket, EventDelivery.disposition)
+        )
+        return [(int(b) * BUCKET_SECONDS, disposition, n) for b, disposition, n in rows]
+
+    async def first_delivery_at(self) -> datetime | None:
+        return await self._session.scalar(select(func.min(EventDelivery.received_at)))
+
+    async def camera_outcomes(self, *, since: datetime) -> list[tuple[str, str | None, int]]:
+        """(camera, disposition, count) of deliveries since ``since``.
+
+        The camera is only in the raw body, so this cannot see past the raw
+        retention window. A cleared body is JSON ``null``, not SQL NULL;
+        json_extract gives NULL for both, and neither names a camera.
+        """
+        camera = func.json_extract(EventDelivery.raw_body, "$.camera")
+        rows = await self._session.execute(
+            select(camera, EventDelivery.disposition, func.count())
+            .where(EventDelivery.received_at >= ensure_utc(since), camera.is_not(None))
+            .group_by(camera, EventDelivery.disposition)
+        )
+        return [(str(c), disposition, n) for c, disposition, n in rows]
+
+    async def last_confirmed_images(self) -> dict[str, datetime]:
+        """Per source entity, the newest picture whose own time was known."""
+        rows = await self._session.execute(
+            select(Event.source_entity_id, func.max(Event.source_state_ts))
+            .where(Event.source_entity_id.is_not(None), Event.source_state_ts.is_not(None))
+            .group_by(Event.source_entity_id)
+        )
+        return dict(rows.tuples().all())
+
+    async def image_times(
+        self, *, since: datetime
+    ) -> list[tuple[str | None, datetime, datetime | None]]:
+        """(source entity, event time, picture time) of events since ``since``."""
+        rows = await self._session.execute(
+            select(Event.source_entity_id, Event.occurred_at, Event.source_state_ts).where(
+                Event.occurred_at >= ensure_utc(since)
+            )
+        )
+        return list(rows.tuples().all())
+
+    async def events_by_type(self, *, start: datetime) -> dict[str, int]:
+        rows = await self._session.execute(
+            select(Event.event_type, func.count())
+            .where(Event.occurred_at >= ensure_utc(start))
+            .group_by(Event.event_type)
+            .order_by(func.count().desc())
+        )
+        return dict(rows.tuples().all())
+
+    async def top_tags(self, *, start: datetime, limit: int) -> dict[str, int]:
+        rows = await self._session.execute(
+            select(EventTag.tag, func.count())
+            .join(Event, Event.id == EventTag.event_id)
+            .where(Event.occurred_at >= ensure_utc(start))
+            .group_by(EventTag.tag)
+            .order_by(func.count().desc(), EventTag.tag)
+            .limit(limit)
+        )
+        return dict(rows.tuples().all())
+
+    async def oldest_unfinished(self) -> datetime | None:
+        return await self._session.scalar(
+            select(func.min(EventDelivery.received_at)).where(
+                EventDelivery.status.in_([DeliveryStatus.PENDING, DeliveryStatus.PROCESSING])
+            )
+        )
+
+    async def failed_deliveries(self, *, since: datetime) -> tuple[int, datetime | None]:
+        count, first = (
+            await self._session.execute(
+                select(func.count(), func.min(EventDelivery.received_at)).where(
+                    EventDelivery.status == DeliveryStatus.FAILED,
+                    EventDelivery.received_at >= ensure_utc(since),
+                )
+            )
+        ).one()
+        return count, first
+
+    async def failed_analyses(self, *, since: datetime) -> tuple[int, datetime | None]:
+        """Events left without a description: a retry that worked is not a failure."""
+        succeeded = select(EventAnalysis.event_id).where(EventAnalysis.status == "ok")
+        count, first = (
+            await self._session.execute(
+                select(
+                    func.count(func.distinct(EventAnalysis.event_id)),
+                    func.min(EventAnalysis.started_at),
+                ).where(
+                    EventAnalysis.status == "failed",
+                    EventAnalysis.started_at >= ensure_utc(since),
+                    EventAnalysis.event_id.not_in(succeeded),
+                )
+            )
+        ).one()
+        return count, first

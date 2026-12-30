@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from fastapi import Request
@@ -56,6 +57,9 @@ class AppState:
     integrity_detail: str = "ok"
     expected_revision: str | None = None
     mcp_mounted: bool = False
+    #: Table sizes for the dashboard, with when they were measured. Measuring
+    #: reads every page of the database, so it is not repeated on each refresh.
+    storage_sizes: tuple[datetime, dict[str, int] | None] | None = None
 
 
 def get_state(request: Request) -> AppState:

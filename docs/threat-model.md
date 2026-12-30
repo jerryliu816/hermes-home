@@ -11,6 +11,7 @@ it does not.
 |---|---|---|
 | Home Assistant long-lived token | grants full control of the house | `.env` only |
 | Anthropic API key | billable | `.env` only |
+| Dashboard password | opens the event history in a browser | `.env` only |
 | Webhook secret | authenticates event injection | `.env`, and HA's `secrets.yaml` |
 | Event history | a record of household activity and visitors | `data/hermes-home.db` |
 | Thermostat control | heating left off in winter, or run hard, costs comfort and money | `home_set_thermostat` |
@@ -72,6 +73,13 @@ the two bound addresses and protected against DNS rebinding.
 
 What it does not stop is a caller choosing a bad value *inside* the limits, so
 set the limits to what you would accept from anyone on the LAN.
+
+**Dashboard sign-in.** `/dashboard` and its data need `DASHBOARD_PASSWORD`,
+compared in constant time. With none set, every route is a 404; one shorter than
+12 characters stops the service from starting. Failed attempts are logged without
+what was typed, and are answered one per second however many arrive at once.
+Responses are not cached, the page runs only its own script, and event text is
+inserted as text, so a description cannot inject markup. It is read-only.
 
 **Request size limits.** Bodies over `WEBHOOK_MAX_BODY_BYTES` (64 KB) are
 rejected with 413 before parsing.
@@ -151,6 +159,12 @@ Stated plainly, because an unstated limitation is worse than a known one.
 - **An MCP client on this Mac or the LAN changing the thermostat** within its
   configured limits. The MCP endpoint has no authentication of its own; its
   protection is the interface binding and the Host allowlist.
+- **Anyone on the LAN reading the history over MCP.** The dashboard password does
+  not cover `/mcp`, which serves the same events with no sign-in. The Host
+  allowlist stops browsers being tricked into it, not a program that sets the
+  header itself.
+- **Eavesdropping on the dashboard password.** It crosses the LAN over plain HTTP
+  with every request. Use one you use nowhere else.
 - **Denial of service.** An attacker who knows the secret can flood the queue.
   Retries are bounded and images are size-capped, but there is no rate limiting.
 - **Tampering with the database.** No integrity signing; anyone who can write
@@ -169,7 +183,8 @@ Stated plainly, because an unstated limitation is worse than a known one.
 2. **Webhook secret** — generate a new one
    (`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`), update
    `.env` *and* HA's `secrets.yaml`, restart both.
-3. **Anthropic key** — revoke in the Anthropic console, issue a new one, update
+3. **Dashboard password** — change it in `.env`, then `docker compose up -d`.
+4. **Anthropic key** — revoke in the Anthropic console, issue a new one, update
    `.env`, `make restart`.
 
 Rotating the webhook secret takes effect immediately: the old value returns 401.
