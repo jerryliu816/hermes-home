@@ -62,6 +62,16 @@ async def ready(
     response: Response, state: Annotated[AppState, Depends(get_state)]
 ) -> dict[str, Any]:
     """Readiness. Returns 503 when any component would prevent correct operation."""
+    checks = await readiness_checks(state)
+    ok = all(check.get("ok") for check in checks.values())
+    if not ok:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return {"ready": ok, "time": now_utc().isoformat(), "checks": checks}
+
+
+async def readiness_checks(state: AppState) -> dict[str, dict[str, Any]]:
+    """Each component's verdict. Shared by /ready and the dashboard."""
     checks: dict[str, Any] = {}
 
     # Database reachable, and actually the schema we expect.
@@ -116,9 +126,4 @@ async def ready(
     checks["mcp"] = {"ok": state.mcp_mounted, "path": "/mcp"}
 
     checks["config"] = {"ok": bool(state.cameras.cameras), "cameras": len(state.cameras.cameras)}
-
-    ok = all(check.get("ok") for check in checks.values())
-    if not ok:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-
-    return {"ready": ok, "time": now_utc().isoformat(), "checks": checks}
+    return checks

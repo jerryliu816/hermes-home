@@ -11,6 +11,7 @@ Everything needed to run hermes-home day to day. `make help` lists the commands.
 | Restart | `make restart` |
 | Status + readiness | `make status` |
 | Liveness | `make health` |
+| Dashboard | `http://localhost:8099/dashboard` (see [Admin dashboard](#admin-dashboard)) |
 | Recent logs | `make logs` |
 | Follow logs | `make follow` |
 | Upgrade to new code | `make upgrade` |
@@ -95,6 +96,43 @@ $ make ready
   }
 }
 ```
+
+## Admin dashboard
+
+`/dashboard` shows the state of everything stored. It only reads: where
+something needs doing, it names the command to run.
+
+To turn it on, put `DASHBOARD_PASSWORD` in `.env` (12 characters or more) and
+run `docker compose up -d`; `make restart` does not re-read `.env`. The user
+name is `admin`. Remove the password to turn it off, and every dashboard route
+answers 404.
+
+What it raises, with the thresholds at the top of
+`services/dashboard_service.py`:
+
+| Severity | When |
+|---|---|
+| Critical | a `/ready` check fails, the integrity check failed, or the disk has under 5% free |
+| Warning | a camera stored under 20% of 5 or more triggers in 7 days |
+| Warning | a camera lost at least half of 3 or more triggers to stale pictures in 24 hours |
+| Warning | a camera is offline, partly working or unknown |
+| Warning | a trigger never arrived, a delivery failed, or an analysis failed in 24 hours |
+| Warning | an event has waited over 10 minutes |
+| Warning | a sensor reading is out of date, unavailable or out of range |
+| Warning | the last `make backup` is over 14 days old, or none is recorded |
+
+Reading it correctly:
+
+- **A camera can be healthy and still not record.** Health means Home Assistant
+  can see the camera. "Not recording" means its triggers arrive but no new
+  picture does.
+- **Rejections per camera** cover 7 days at most, because the camera's name is in
+  the raw body, which is cleared after `DELIVERY_RAW_RETENTION_DAYS`.
+- **Stored without a picture time** means Home Assistant did not say when the
+  picture was taken, so the description may be of an older one.
+- **The last backup** comes from `data/last-backup.json`, written by
+  `make backup`. The backups themselves are outside the container.
+- **Growth** is an estimate: average record size times the last week's records.
 
 ## Upgrading
 
@@ -560,6 +598,9 @@ marker stating why.
 
 The backup directory is created mode `700` because it contains secrets. Keep it
 off shared storage.
+
+A successful backup also writes `data/last-backup.json` (time and size only), so
+the [dashboard](#admin-dashboard) can say how old it is.
 
 **Why `sqlite3 .backup` and not `cp`.** The database runs in WAL mode, so
 recently committed transactions can still live in the `-wal` file. Copying only

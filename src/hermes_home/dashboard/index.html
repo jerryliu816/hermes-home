@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>hermes-home</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/dashboard/style.css">
+<script src="/dashboard/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>hermes-home</h1>
+  <p id="verdict" class="verdict" role="status">Loading…</p>
+  <p id="updated" class="quiet"></p>
+</header>
+<main>
+  <p id="offline" class="banner" role="alert" hidden></p>
+  <noscript><p class="banner">This page needs JavaScript.</p></noscript>
+
+  <section aria-labelledby="h-attention">
+    <h2 id="h-attention">Needs attention</h2>
+    <ul id="attention" class="attention"></ul>
+  </section>
+
+  <div id="data" hidden>
+    <dl id="tiles" class="tiles" aria-label="Headline numbers"></dl>
+
+    <section aria-labelledby="h-stored" class="card">
+      <h2 id="h-stored">What’s stored</h2>
+      <p id="stored-note" class="quiet"></p>
+      <table id="stored" class="stack"></table>
+    </section>
+
+    <section aria-labelledby="h-readings">
+      <h2 id="h-readings">Latest readings</h2>
+      <div id="readings" class="readings"></div>
+    </section>
+
+    <section aria-labelledby="h-history" class="card">
+      <div class="head">
+        <h2 id="h-history">History</h2>
+        <div id="ranges" class="ranges" role="group" aria-label="Time range">
+          <button type="button" data-range="7d">7 days</button>
+          <button type="button" data-range="30d">30 days</button>
+          <button type="button" data-range="all">All</button>
+        </div>
+      </div>
+      <div id="history">
+        <h3 id="chart-title"></h3>
+        <ul class="legend">
+          <li><i class="key s1"></i>Stored</li>
+          <li><i class="key s2"></i>Rejected</li>
+          <li><i class="key s3"></i>Other (duplicate, failed or in progress)</li>
+        </ul>
+        <div id="chart" class="chart"></div>
+        <details>
+          <summary>Show as a table</summary>
+          <div class="scroll"><table id="chart-table"></table></div>
+        </details>
+        <div class="two">
+          <div><h3>Events by type</h3><div id="by-type"></div></div>
+          <div><h3>Top tags</h3><div id="by-tag"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-cameras" class="card">
+      <h2 id="h-cameras">Cameras</h2>
+      <p id="cameras-note" class="quiet"></p>
+      <table id="cameras" class="stack"></table>
+    </section>
+
+    <section aria-labelledby="h-recent" class="card">
+      <h2 id="h-recent">Recent events</h2>
+      <ol id="recent" class="recent"></ol>
+    </section>
+  </div>
+
+  <details class="card system">
+    <summary><h2>System</h2></summary>
+    <dl id="system" class="facts"></dl>
+  </details>
+</main>
+<div id="tip" class="tip" hidden></div>
+</body>
+</html>

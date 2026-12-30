@@ -573,6 +573,18 @@ hermes mcp add hermes-home --url http://localhost:8099/mcp/
 hermes mcp test hermes-home
 ```
 
+## Admin dashboard
+
+A read-only page showing whether memory is being recorded properly: anything
+that needs attention first, then what is stored and how fast it grows, the
+latest sensor readings, history, each camera's recording rate, and recent
+events.
+
+Set `DASHBOARD_PASSWORD` (at least 12 characters) in `.env`, apply it with
+`docker compose up -d`, then open `http://localhost:8099/dashboard`, or the LAN
+address from another device, and sign in as `admin`. Without a password the
+dashboard is off. See [docs/operations.md](docs/operations.md#admin-dashboard).
+
 ## Deployment
 
 Runs as a container, restarting on failure and whenever the Docker engine
@@ -603,6 +615,8 @@ LAN address for Home Assistant — never `0.0.0.0`, and never to the internet.
 
 - Published on two explicit addresses only; no public exposure, no port forwarding.
 - The webhook is authenticated with a shared secret compared in constant time.
+- The admin dashboard is off until it has a password, which is needed for the
+  page and its data. It is sent over plain HTTP, so do not reuse one.
 - Secrets come from the environment only, are never logged, never included in
   exception messages, and never returned in a response.
 - Request bodies are size-limited; headers are never persisted (they carry the

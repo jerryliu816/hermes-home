@@ -72,6 +72,13 @@ echo "  integrity: $INTEGRITY"
 echo "  events:    $EVENTS"
 echo "  revision:  $REV"
 
+# Tell the dashboard, which runs in the container and cannot see $DEST. Only
+# after the integrity check, and moved into place so it is never half-written.
+MARKER="$(dirname "$DB")/last-backup.json"  # host-db-ok: only the directory is used
+printf '{"finished_at": "%s", "bytes": %s}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(wc -c < "$OUT/hermes-home.db" | tr -d ' ')" > "$MARKER.tmp"
+mv "$MARKER.tmp" "$MARKER"
+
 # Retention: keep the most recent N snapshots.
 KEEP="${KEEP:-30}"
 ls -1dt "$DEST"/*/ 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
