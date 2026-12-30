@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Row, delete, func, or_, select, update
+from sqlalchemy import JSON, Row, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_home.core.ids import new_uid
@@ -173,9 +173,12 @@ class DeliveryRepository:
         problem diagnosable months later. Only the payload goes.
         """
         cutoff = now_utc() - timedelta(days=older_than_days)
+        # Assigning None to a JSON column stores JSON 'null', not SQL NULL, so
+        # IS NOT NULL would match cleared rows forever. This skips both kinds:
+        # JSON null is equal, and SQL NULL compares as unknown.
         result = await self._session.execute(
             update(EventDelivery)
-            .where(EventDelivery.received_at < cutoff, EventDelivery.raw_body.is_not(None))
+            .where(EventDelivery.received_at < cutoff, EventDelivery.raw_body != JSON.NULL)
             .values(raw_body=None)
         )
         return result.rowcount or 0
