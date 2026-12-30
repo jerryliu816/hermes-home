@@ -62,7 +62,7 @@ function seconds(s) {
 }
 const mark = (kind) =>
   el("span", { class: `mark ${kind}`, "aria-hidden": "true" },
-    { good: "✓", warning: "!", critical: "✕", unknown: "?" }[kind]);
+    { good: "✓", recovering: "↑", warning: "!", critical: "✕", unknown: "?" }[kind]);
 
 // ---- Sections ----
 function renderVerdict(s) {
@@ -95,7 +95,8 @@ function renderAttention(items) {
 function renderTiles(d) {
   const st = d.storage;
   const type = (key) => st.types.find((t) => t.key === key);
-  const bad = d.cameras.filter((c) => c.recording_fault || c.status !== "healthy").length;
+  const bad = d.cameras.filter((c) => failing(c) || c.status !== "healthy").length;
+  const recovering = d.cameras.some((c) => c.recording_fault === "recovering");
   const added = (t) => `${num(t.added_7d)} in the last 7 days`;
   const tiles = [
     ["Database size", bytes(st.database_bytes),
@@ -103,7 +104,7 @@ function renderTiles(d) {
     ["Events stored", num(type("events").rows), added(type("events"))],
     ["Sensor readings", num(type("readings").rows), added(type("readings"))],
     ["Cameras recording", `${d.cameras.length - bad} of ${d.cameras.length}`,
-      bad ? `${bad} with a problem` : "All working"],
+      bad ? `${bad} with a problem` : recovering ? "Some recovering" : "All working"],
     ["Last full backup", st.last_backup ? age(st.last_backup.at) : "Unknown",
       st.last_backup ? bytes(st.last_backup.bytes) : "None recorded yet"],
   ];
@@ -201,20 +202,27 @@ function renderReadings(sensors) {
       el("h3", {}, s.name), el("div", { class: "list" }, s.measurements.map(reading)))));
 }
 
+// A recovering camera is recording: only the older part of its week was bad.
+const failing = (c) => c.recording_fault === "week" || c.recording_fault === "day";
+
 function cameraState(c) {
   if (c.status === "offline") return [mark("critical"), "Offline"];
   if (c.status === "degraded") return [mark("warning"), "Partly working"];
   if (c.status !== "healthy") return [mark("unknown"), "Unknown"];
   if (c.recording_fault === "week") return [mark("warning"), "Not recording"];
   if (c.recording_fault === "day") return [mark("warning"), "Losing events"];
+  if (c.recording_fault === "recovering") return [mark("recovering"), "Recovering"];
   return [mark("good"), "Working"];
 }
 
 function renderCameras(cameras) {
   const days = cameras[0]?.window_days ?? 7;
   $("cameras-note").textContent =
-    `Triggers and pictures cover the last ${days} days. Uptime covers 7 days and counts only time that was monitored.`;
-  const rank = (c) => (c.status !== "healthy" ? 0 : c.recording_fault ? 1 : 2);
+    `Triggers and pictures cover the last ${days} days. Uptime covers 7 days and counts only time that was monitored.` +
+    (cameras.some((c) => c.recording_fault === "recovering")
+      ? " Recovering means most of the week's triggers were lost, but most of the latest ones were stored."
+      : "");
+  const rank = (c) => (c.status !== "healthy" ? 0 : failing(c) ? 1 : c.recording_fault ? 2 : 3);
   table($("cameras"),
     [["Camera"], ["State"], ["Last stored event"], ["Stored / triggers", "num"], ["Last confirmed picture"], ["Picture delay", "num"], ["Uptime", "num"]],
     [...cameras].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((c) => [
