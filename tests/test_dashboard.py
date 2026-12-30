@@ -43,6 +43,7 @@ ROUTES = [
     "/dashboard/style.css",
     "/api/v1/dashboard/summary",
     "/api/v1/dashboard/history",
+    "/api/v1/dashboard/events?camera=gecko",
 ]
 GECKO = "image.gecko_event_image"
 
@@ -292,6 +293,45 @@ async def test_a_recovering_camera_is_shown_but_raises_no_warning(
     assert (camera["stored"], camera["triggers"]) == (6, 46)
     assert camera["recording_fault"] == "recovering"
     assert not any("storing almost nothing" in i["title"] for i in body["attention"])
+
+
+async def test_a_busy_camera_does_not_crowd_the_others_out(signed_in, session_factory) -> None:
+    now = now_utc()
+    await add(
+        session_factory,
+        *[event(GECKO, now - timedelta(minutes=i)) for i in range(30)],
+        *[event("image.driveway_event_image", now - timedelta(days=1, hours=i)) for i in range(2)],
+        *[event("image.other", now - timedelta(days=2, hours=i)) for i in range(9)],
+    )
+    recent = (await summary(signed_in))["data"]["recent_events"]
+    times = [datetime.fromisoformat(e["occurred_at"]) for e in recent]
+    assert times == sorted(times, reverse=True)
+    assert len(recent) == 10
+    day = timedelta(days=1)
+    # 3 + 2 + 3 leaves room for 2, which go to the newest events left over.
+    assert sum(now - t < day for t in times) == 5
+    assert sum(day <= now - t < 2 * day for t in times) == 2
+    assert sum(now - t >= 2 * day for t in times) == 3
+
+
+async def test_a_lone_camera_fills_the_list(signed_in, session_factory) -> None:
+    now = now_utc()
+    await add(session_factory, *[event(GECKO, now - timedelta(minutes=i)) for i in range(12)])
+    assert len((await summary(signed_in))["data"]["recent_events"]) == 10
+
+
+async def test_one_cameras_events_can_be_asked_for(signed_in, session_factory) -> None:
+    now = now_utc()
+    await add(
+        session_factory,
+        *[event(GECKO, now - timedelta(hours=1, minutes=i)) for i in range(12)],
+        event("image.other", now),
+    )
+    url = "/api/v1/dashboard/events"
+    body = (await signed_in.get(url, params={"camera": "gecko"})).json()
+    assert [e["camera"] for e in body["events"]] == ["Gecko"] * 10
+    assert (await signed_in.get(url, params={"camera": "nope"})).status_code == 404
+    assert (await signed_in.get(url)).status_code == 422
 
 
 async def test_picture_delay_ignores_events_with_no_picture_time(

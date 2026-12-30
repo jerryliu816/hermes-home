@@ -326,6 +326,30 @@ class EventRepository:
         stmt = stmt.order_by(Event.occurred_at.desc()).limit(limit)
         return list((await self._session.scalars(stmt)).all())
 
+    async def recent_shared(self, *, limit: int, per_source: int) -> list[Event]:
+        """The newest events, with no source crowding out the others.
+
+        Each source gets its newest ``per_source``. Only if that leaves room do
+        busier sources fill it, so a home with one camera still gets ``limit``.
+        """
+        ranked = select(
+            Event.id,
+            func.row_number()
+            .over(
+                partition_by=func.coalesce(Event.source_entity_id, Event.event_type),
+                order_by=(Event.occurred_at.desc(), Event.id.desc()),
+            )
+            .label("position"),
+        ).subquery()
+        stmt = (
+            select(Event)
+            .join(ranked, ranked.c.id == Event.id)
+            .order_by(ranked.c.position > per_source, Event.occurred_at.desc(), Event.id.desc())
+            .limit(limit)
+        )
+        events = (await self._session.scalars(stmt)).all()
+        return sorted(events, key=lambda e: (e.occurred_at, e.id), reverse=True)
+
 
 class IncidentRepository:
     """Groups of events that look like one real-world occurrence."""

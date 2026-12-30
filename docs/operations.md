@@ -129,6 +129,9 @@ Reading it correctly:
 - **"Recovering"** means the week looks bad but the camera works again: over half
   of its latest 10 triggers were stored, and it is not losing events today. It
   raises no warning, and becomes "Working" as the bad days pass out of the week.
+- **Recent events** holds each camera to 3 of the 10 while others have events to
+  show, so a busy camera cannot fill the list. Choose a camera to see its own
+  latest 10.
 - **Rejections per camera** cover 7 days at most, because the camera's name is in
   the raw body, which is cleared after `DELIVERY_RAW_RETENTION_DAYS`.
 - **Stored without a picture time** means Home Assistant did not say when the

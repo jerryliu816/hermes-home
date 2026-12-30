@@ -92,6 +92,9 @@ tbody th { color: var(--ink); font-size: 14px; }
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
 .ranges { display: flex; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; }
 .ranges button { font: inherit; font-size: 13px; color: var(--ink); background: none; border: 0; padding: 7px 14px; cursor: pointer; }
+select { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 7px 10px; cursor: pointer; max-width: 100%; }
+#recent { transition: opacity .15s; }
+#recent.busy { opacity: .5; }
 .ranges button + button { border-left: 1px solid var(--axis); }
 .ranges button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
 :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
