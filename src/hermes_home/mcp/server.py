@@ -35,6 +35,7 @@ before any other approach:
   "Was a package delivered?"                  -> home_recent_events
   "What happened yesterday afternoon?"        -> home_search_events
   "When was the last person at the driveway?" -> home_search_events
+  "When did Alice get home?"                  -> home_search_events (person=)
   "Summarize today's activity."               -> home_summarize_activity
   "How many events this morning?"             -> home_summarize_activity
   "Which cameras are there / is X covered?"   -> home_describe_home
@@ -65,8 +66,10 @@ READING RESULTS
   widen the window and call again rather than concluding there is no data.
 - A null count or flag means "could not be determined from the image", NOT
   zero. Say "unknown" rather than asserting nothing was there.
-- Observations describe appearance only. They never identify people, and you
-  should not infer or assert who someone is from them.
+- Observations describe appearance only. Never infer who someone is from them.
+  The one source of names is identified_people: the camera's own recognition,
+  which can be wrong and often misses people. Report it as the camera's claim.
+  An empty list means nobody was named, not that a stranger was there.
 - Each observation carries the provider and model that produced it. If it came
   from a mock or test provider, say so when reporting the interpretation.
 - A zone in unobserved_zones has no camera. Silence from it means nothing was

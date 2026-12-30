@@ -2,6 +2,7 @@
 
     delivery -> [A] delivery dedupe -> [A'] freshness gate -> fetch image
              -> [B] content dedupe  -> analyze (+1 bounded retry)
+             -> read the camera's own person name, if it reports one
              -> persist event -> tag -> [C] correlate
 
 Ordering is not arbitrary. The image fetch is milliseconds and free; the vision
@@ -32,6 +33,7 @@ from hermes_home.core.time import now_utc, parse_ha_timestamp
 from hermes_home.domain.event_types import get_spec
 from hermes_home.ingest.correlate import correlate
 from hermes_home.ingest.freshness import StaleImageError, fetch_event_image
+from hermes_home.ingest.identity import fetch_identified_people
 from hermes_home.spatial import resolve_zone_id, zone_by_key
 from hermes_home.storage.models import (
     Disposition,
@@ -205,6 +207,11 @@ async def process_delivery(
     # The image is deliberately not persisted anywhere; it goes out of scope here
     # along with the last reference to its bytes.
 
+    # --- identity -----------------------------------------------------------
+    # After analysis, so the name has had time to arrive and the model never
+    # sees it.
+    identified_people = await fetch_identified_people(ha_client, camera, occurred_at=occurred_at)
+
     # --- persist ------------------------------------------------------------
     zone_id = await resolve_zone_id(session, trigger_entity)
     if zone_id is None:
@@ -218,6 +225,8 @@ async def process_delivery(
             "trigger_entity": trigger_entity,
             "event_image_entity": camera.event_image_entity,
             "camera_entity": camera.camera_entity,
+            "identified_people": identified_people,
+            "identity_source": camera.person_name_entity,
             "metadata": body.get("metadata") or {},
         }
     )
@@ -286,6 +295,9 @@ async def process_delivery(
         vision_provider=final.provider if final else None,
         vision_model=final.model if final else None,
         latency_ms=final.latency_ms if final else None,
+        # A count, never the names: logs are copied around more freely than the
+        # database is.
+        people_identified=len(identified_people) if identified_people is not None else None,
     )
     return IngestOutcome(Disposition.ACCEPTED, event.uid)
 

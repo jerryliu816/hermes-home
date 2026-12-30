@@ -240,6 +240,7 @@ function renderRecent(events) {
       el("time", { datetime: e.occurred_at }, moment(e.occurred_at)),
       el("strong", {}, e.camera ?? words(e.event_type)),
       el("div", {}, el("p", {}, e.summary ?? missing),
+        e.identified_people?.length ? el("p", { class: "tags" }, `Camera identified: ${e.identified_people.join(", ")}`) : null,
         e.tags.length ? el("p", { class: "tags" }, e.tags.map(words).join(", ")) : null));
   }));
 }

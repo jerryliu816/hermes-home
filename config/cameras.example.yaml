@@ -38,6 +38,13 @@
 # with the image entity's in Home Assistant. The lease must still cover the
 # slowest camera; startup refuses a wait that does not fit.
 #
+# person_name_entity (optional): the entity where this camera's own system
+# reports who it recognised, e.g. sensor.front_door_person_name. Setting it
+# stores those names on events, permanently and searchably; leave it out and no
+# name is read. See "Names from the camera's own recognition" in
+# docs/home-assistant-setup.md, also for person_name_attribute and
+# person_name_ignore.
+#
 # vision_context (optional):
 #   Free text appended to the base vision prompt for THIS camera only. Use it
 #   when a camera is not watching for the thing the base prompt assumes -- one

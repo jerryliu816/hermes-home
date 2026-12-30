@@ -187,10 +187,12 @@ down, come back as *unknown* — never as "all clear". Absence of an outage reco
 is never treated as evidence of health.
 
 **Privacy by construction, not by policy.** Images are analyzed and discarded —
-what persists is a description. There is no facial recognition, no biometric
-matching, no identity tracked across events, and the data model has nowhere to
-put one. "A person in a blue jacket" is the intended register; "this is Jerry"
-is not expressible.
+what persists is a description. hermes-home does no facial recognition and no
+biometric matching, and the vision model has nowhere to record who someone is:
+"a person in a blue jacket" is its intended register. The one source of names is
+optional: if a camera system recognises people itself (Eufy does), a camera can
+be set to store the name it reports, kept apart from the description and
+labelled as the camera's claim. Leave that setting out and no name is stored.
 
 **Cloud or local, and never silently both.** Camera analysis runs on Anthropic
 or on a vision model served by Ollama on the same machine — `make vision-local`
@@ -295,10 +297,12 @@ migration.
 both correctly exclude it, and aggregates skip it. "Unknown number of people"
 can never silently become "nobody was there."
 
-**No identity.** No facial recognition, no biometric identification, no plate
-database. The observation schema is `extra="forbid"` and has no name or identity
-field, so the model has nowhere to record who someone is even if it tried.
-`"a person in a blue jacket carrying a box"` is the intended register.
+**Names are the camera's claim, never ours.** No facial recognition, no biometric
+identification, no plate database. The observation schema is `extra="forbid"`
+and has no name or identity field, so the model has nowhere to record who
+someone is even if it tried. A camera with `person_name_entity` set stores the
+name its own system reported in the event's `identified_people`, a separate
+field that the model never sees.
 
 **Images are not kept.** Retrieve, analyze, discard. What survives is the
 content hash, dimensions, provider, model, prompt version, latency, tokens, and

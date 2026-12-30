@@ -143,6 +143,7 @@ class EventService:
         zone: str | None = None,
         event_type: str | None = None,
         tags: list[str] | None = None,
+        person: str | None = None,
         limit: int = 50,
     ) -> list[EventView]:
         zone_id = await self._zone_id(zone)
@@ -165,6 +166,7 @@ class EventService:
             zone_id=zone_id,
             source_entity_id=source_entity_id,
             tags=tags,
+            person=person,
             limit=max(1, min(limit, MAX_LIMIT)),
         )
         return [await self._to_view(e) for e in events]
@@ -260,6 +262,9 @@ class EventService:
             by_zone=dict(Counter(e.zone for e in events if e.zone)),
             by_camera=dict(Counter(e.camera for e in events if e.camera)),
             by_tag=dict(Counter(tag for e in events for tag in e.tags)),
+            by_identified_person=dict(
+                Counter(name for e in events for name in e.identified_people or [])
+            ),
             incident_count=incident_count or 0,
             # chronological reads better as a story
             timeline=[EventBrief.of(e) for e in reversed(events)],
@@ -565,6 +570,8 @@ class EventService:
             ).isoformat(),
             received_at=event.received_at,
             tags=tags,
+            identified_people=(event.payload or {}).get("identified_people"),
+            identity_source=(event.payload or {}).get("identity_source"),
             summary=summary,
             analysis=analysis_view,
             duplicate_count=event.duplicate_count,

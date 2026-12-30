@@ -126,14 +126,32 @@ derived observation, a content hash, and pixel dimensions. This is irreversible
 per event — a frame cannot be re-analyzed later with a better model — and that
 tradeoff is accepted deliberately.
 
-**No identity, by construction.** No facial recognition, no biometric matching,
-no licence-plate database, no persistent identity across events. The
+**No identity from images, by construction.** hermes-home does no facial
+recognition and no biometric matching, and keeps no licence-plate database. The
 `SceneObservation` schema is `extra="forbid"` and contains no identity field, so
 a model has nowhere to record one even if it tried. Enforcing this in the schema
 rather than only in the prompt is the point: schemas outlive prompts.
 
 Observations describe appearance — "a person in a grey t-shirt" — which is
 useful and not identifying.
+
+**Names are stored if you turn them on.** A camera with `person_name_entity` set
+stores the name its own recognition reported (Eufy's, through Home Assistant) in
+the event's `identified_people`. It is off by default, per camera. Know what it
+adds:
+
+- The history becomes a searchable record of when named people, including family
+  and visitors, were seen. It is kept as long as the event, which is
+  indefinitely, and it is in every backup.
+- Hermes can read it through the MCP tools, so names reach whatever model Hermes
+  uses.
+- The name can be wrong, and is often missing. It is always presented as the
+  camera's claim.
+- Names are never sent to the vision provider and never written to the log. The
+  face matching itself, and the faces enrolled for it, stay in the camera
+  vendor's system.
+
+Removing the setting stops new names; it does not erase stored ones.
 
 **Event stills are sent to Anthropic** when `VISION_PROVIDER=anthropic`. That is
 the one point where a picture of your doorstep leaves the LAN. It is transient
@@ -142,7 +160,8 @@ pluggable: a local model can be added behind the same interface with no change
 to ingest or storage.
 
 **Retained history is a behavioural record.** Timestamps and observations of who
-came and went are kept indefinitely by design — that is the product. Raw webhook
+came and went, with names where those are turned on, are kept indefinitely by
+design — that is the product. Raw webhook
 bodies are pruned after 14 days.
 
 ## What this does not defend against
