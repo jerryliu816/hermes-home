@@ -7,6 +7,9 @@ tested rather than assumed.
 from __future__ import annotations
 
 import asyncio
+import json
+import re
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -397,3 +400,15 @@ async def test_shutdown_tolerates_a_provider_without_aclose(engine, settings) ->
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         assert not hasattr(app.state.app_state.vision, "aclose")
+
+
+def test_idle_connections_outlive_home_assistants_reuse_of_them() -> None:
+    """uvicorn's 5s default closed a connection as Home Assistant reused it, and
+    the webhook was lost. aiohttp, Home Assistant's client, holds idle
+    connections for 15s, so the server must hold them for longer than that."""
+    dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text()
+    match = re.search(r"^CMD (\[.*?\])$", dockerfile.replace("\\\n", ""), re.MULTILINE)
+    assert match is not None
+    command = json.loads(match.group(1))
+
+    assert int(command[command.index("--timeout-keep-alive") + 1]) > 15
