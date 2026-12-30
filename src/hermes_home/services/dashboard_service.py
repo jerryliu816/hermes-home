@@ -72,6 +72,10 @@ CAMERA_WEEK_MIN_STORED_FRACTION = 0.20
 #: Over a day: a fault too recent for the week's figures to show.
 CAMERA_DAY_MIN_TRIGGERS = 3
 CAMERA_DAY_MAX_STALE_FRACTION = 0.50
+#: After a bad week: more than half of this many latest triggers stored. Counted
+#: in triggers, not hours, so a camera that goes quiet does not change state.
+CAMERA_RECOVERY_TRIGGERS = 10
+CAMERA_RECOVERY_MIN_STORED_FRACTION = 0.50
 
 QUEUE_MAX_AGE = timedelta(minutes=10)
 BACKUP_MAX_AGE = timedelta(days=14)
@@ -303,19 +307,23 @@ def _tally(rows: list[tuple[str, str | None, int]]) -> dict[str, Counter[str]]:
     return out
 
 
-def camera_fault(week: Counter[str], day: Counter[str]) -> str | None:
-    """'week', 'day' or None: is this camera triggering without being recorded?"""
+def camera_fault(week: Counter[str], day: Counter[str], latest: Counter[str]) -> str | None:
+    """Is this camera triggering without being recorded?
+
+    'week' or 'day' while it is, 'recovering' when only the older part of the
+    week was bad, None when all is well.
+    """
+    failing_today = (
+        day["triggers"] >= CAMERA_DAY_MIN_TRIGGERS
+        and day["stale"] >= CAMERA_DAY_MAX_STALE_FRACTION * day["triggers"]
+    )
     if (
         week["triggers"] >= CAMERA_WEEK_MIN_TRIGGERS
         and week["stored"] < CAMERA_WEEK_MIN_STORED_FRACTION * week["triggers"]
     ):
-        return "week"
-    if (
-        day["triggers"] >= CAMERA_DAY_MIN_TRIGGERS
-        and day["stale"] >= CAMERA_DAY_MAX_STALE_FRACTION * day["triggers"]
-    ):
-        return "day"
-    return None
+        recovered = latest["stored"] > CAMERA_RECOVERY_MIN_STORED_FRACTION * latest["triggers"]
+        return "recovering" if recovered and not failing_today else "week"
+    return "day" if failing_today else None
 
 
 async def _cameras(
@@ -331,6 +339,9 @@ async def _cameras(
     window = min(WEEK, timedelta(days=settings.delivery_raw_retention_days))
     week = _tally(await repo.camera_outcomes(since=now - window))
     day = _tally(await repo.camera_outcomes(since=now - RECENT_WINDOW))
+    latest = _tally(
+        await repo.latest_camera_outcomes(since=now - window, limit=CAMERA_RECOVERY_TRIGGERS)
+    )
     confirmed = await repo.last_confirmed_images()
     delays: dict[str | None, list[float]] = defaultdict(list)
     unconfirmed: Counter[str | None] = Counter()
@@ -355,7 +366,7 @@ async def _cameras(
         down = sum((g.end - g.start).total_seconds() for g in coverage.gaps)
         unseen = sum((u.end - u.start).total_seconds() for u in coverage.unknown_periods)
         watched = WEEK.total_seconds() - unseen
-        fault = camera_fault(week[view.key], day[view.key])
+        fault = camera_fault(week[view.key], day[view.key], latest[view.key])
         out.append(
             {
                 "key": view.key,

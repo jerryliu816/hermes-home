@@ -42,6 +42,7 @@ section > h2 { margin-bottom: 10px; }
   background: var(--axis); color: var(--ink); flex: none;
 }
 .mark.good { background: var(--good); color: #fff; }
+.mark.recovering { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--good); }
 .mark.warning { background: var(--warning); color: #0b0b0b; }
 .mark.critical { background: var(--critical); color: #fff; }
 .nowrap { white-space: nowrap; }

@@ -272,6 +272,28 @@ async def test_a_healthy_camera_that_stores_nothing_is_a_problem(
     assert item["since"] == last.isoformat()
 
 
+async def test_a_recovering_camera_is_shown_but_raises_no_warning(
+    signed_in, session_factory
+) -> None:
+    now = now_utc()
+    await add(
+        session_factory,
+        *healthy("gecko", now),
+        *[
+            delivery("gecko", "rejected_stale_image", now - timedelta(days=3, minutes=i))
+            for i in range(40)
+        ],
+        *[delivery("gecko", "accepted", now - timedelta(hours=1, minutes=i)) for i in range(6)],
+        # Still being worked on: neither stored nor lost.
+        *[delivery("gecko", None, now - timedelta(minutes=i)) for i in range(5)],
+    )
+    body = await summary(signed_in)
+    camera = next(c for c in body["data"]["cameras"] if c["key"] == "gecko")
+    assert (camera["stored"], camera["triggers"]) == (6, 46)
+    assert camera["recording_fault"] == "recovering"
+    assert not any("storing almost nothing" in i["title"] for i in body["attention"])
+
+
 async def test_picture_delay_ignores_events_with_no_picture_time(
     signed_in, session_factory
 ) -> None:
@@ -429,7 +451,27 @@ def tally(triggers: int, stored: int = 0, stale: int = 0) -> Counter:
     ],
 )
 def test_camera_fault_thresholds(week, day, expected) -> None:
-    assert svc.camera_fault(week, day) == expected
+    assert svc.camera_fault(week, day, tally(10)) == expected
+
+
+@pytest.mark.parametrize(
+    ("week", "day", "latest", "expected"),
+    [
+        (tally(100, stored=6), tally(6, stored=6), tally(10, stored=6), "recovering"),
+        (tally(100, stored=5), tally(5, stored=5), tally(10, stored=5), "week"),
+        # Quiet since it recovered: nothing new, so nothing changes.
+        (tally(100, stored=6), tally(0), tally(10, stored=6), "recovering"),
+        # Good recent run, but half of today was still lost.
+        (tally(100, stored=8), tally(16, stored=8, stale=8), tally(10, stored=8), "week"),
+        # Too few triggers to have shown a recovery.
+        (tally(15, stored=2), tally(1, stored=1), tally(10, stored=1), "week"),
+        # Recovering is only about a bad week.
+        (tally(100, stored=90), tally(0), tally(10, stored=10), None),
+        (tally(100, stored=90), tally(4, stored=2, stale=2), tally(10, stored=8), "day"),
+    ],
+)
+def test_a_camera_recovers_when_its_latest_triggers_are_stored(week, day, latest, expected) -> None:
+    assert svc.camera_fault(week, day, latest) == expected
 
 
 def test_duplicates_are_not_losses_and_unfinished_triggers_do_not_count() -> None:

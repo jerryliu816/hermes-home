@@ -810,6 +810,36 @@ class DashboardRepository:
         )
         return [(str(c), disposition, n) for c, disposition, n in rows]
 
+    async def latest_camera_outcomes(
+        self, *, since: datetime, limit: int
+    ) -> list[tuple[str, str | None, int]]:
+        """As ``camera_outcomes``, but only each camera's newest ``limit`` finished ones."""
+        camera = func.json_extract(EventDelivery.raw_body, "$.camera")
+        newest = (
+            select(
+                camera.label("camera"),
+                EventDelivery.disposition,
+                func.row_number()
+                .over(
+                    partition_by=camera,
+                    order_by=(EventDelivery.received_at.desc(), EventDelivery.id.desc()),
+                )
+                .label("position"),
+            )
+            .where(
+                EventDelivery.received_at >= ensure_utc(since),
+                EventDelivery.disposition.is_not(None),
+                camera.is_not(None),
+            )
+            .subquery()
+        )
+        rows = await self._session.execute(
+            select(newest.c.camera, newest.c.disposition, func.count())
+            .where(newest.c.position <= limit)
+            .group_by(newest.c.camera, newest.c.disposition)
+        )
+        return [(str(c), disposition, n) for c, disposition, n in rows]
+
     async def last_confirmed_images(self) -> dict[str, datetime]:
         """Per source entity, the newest picture whose own time was known."""
         rows = await self._session.execute(

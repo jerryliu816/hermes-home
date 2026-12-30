@@ -113,7 +113,7 @@ What it raises, with the thresholds at the top of
 | Severity | When |
 |---|---|
 | Critical | a `/ready` check fails, the integrity check failed, or the disk has under 5% free |
-| Warning | a camera stored under 20% of 5 or more triggers in 7 days |
+| Warning | a camera stored under 20% of 5 or more triggers in 7 days, and is not recovering |
 | Warning | a camera lost at least half of 3 or more triggers to stale pictures in 24 hours |
 | Warning | a camera is offline, partly working or unknown |
 | Warning | a trigger never arrived, a delivery failed, or an analysis failed in 24 hours |
@@ -126,6 +126,9 @@ Reading it correctly:
 - **A camera can be healthy and still not record.** Health means Home Assistant
   can see the camera. "Not recording" means its triggers arrive but no new
   picture does.
+- **"Recovering"** means the week looks bad but the camera works again: over half
+  of its latest 10 triggers were stored, and it is not losing events today. It
+  raises no warning, and becomes "Working" as the bad days pass out of the week.
 - **Rejections per camera** cover 7 days at most, because the camera's name is in
   the raw body, which is cleared after `DELIVERY_RAW_RETENTION_DAYS`.
 - **Stored without a picture time** means Home Assistant did not say when the
