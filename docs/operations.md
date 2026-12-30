@@ -22,6 +22,8 @@ Everything needed to run hermes-home day to day. `make help` lists the commands.
 | Shell in container | `make shell` |
 | Vision status | `make vision-status` |
 | Sensor readings and sync | `make sensors-status` |
+| Solar, battery and grid now | `make energy-status` |
+| Hermes does not know a new tool | `hermes gateway restart`: the gateway keeps the tool list it started with |
 | Find HA sensors to configure | `make sensors-discover` |
 | Thermostat state, limits, recent changes | `make thermostat-status` |
 | Switch to local model | `make vision-local` (`CHECK=1` for a dry run) |

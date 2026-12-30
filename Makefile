@@ -13,7 +13,7 @@ CONTAINER_DB := /data/hermes-home.db
         backup restore build test lint shell prune \
         db-shell db-shell-rw db-query db-check db-snapshot \
         vision-status vision-local vision-anthropic \
-        sensors-status sensors-discover thermostat-status
+        sensors-status sensors-discover thermostat-status energy-status
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -89,6 +89,9 @@ sensors-discover:  ## HA sensor entities, with a config stub for unconfigured on
 
 thermostat-status:  ## Live thermostat state from HA, its limits and recent changes
 	@$(COMPOSE) exec -T $(SERVICE) hermes-home thermostat status
+
+energy-status:  ## Live solar, battery and grid state from HA, and today's totals
+	@$(COMPOSE) exec -T $(SERVICE) hermes-home energy status
 
 vision-local:  ## Switch camera analysis to the local Ollama model (CHECK=1: dry run)
 	@./scripts/vision.sh local $(if $(CHECK),--check)

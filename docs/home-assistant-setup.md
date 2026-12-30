@@ -284,3 +284,19 @@ make db-query SQL="SELECT uid, status, disposition FROM event_deliveries ORDER B
 
 Never `sqlite3 data/hermes-home.db` from the Mac while the service is running —
 see [operations.md](operations.md#never-read-the-live-database-from-the-host).
+
+## Energy (solar, battery, grid)
+
+Again no automation or `rest_command`: the token is enough.
+
+1. Set up HA's Energy dashboard first. Its entities are the ones to use.
+2. List every numeric entity with
+   `docker compose exec hermes-home hermes-home sensors discover --all-numeric`.
+3. Copy the `powerwall` example from `config/sensors.example.yaml` into
+   `config/sensors.yaml`, put in your entity IDs and zone, then `make restart`.
+4. Check it with `make energy-status`.
+
+For a solar forecast, add HA's Forecast.Solar integration once per roof plane.
+Add its measurements only once its entities exist and have values.
+
+Details: [sensors.md](sensors.md#energy-systems).

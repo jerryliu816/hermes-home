@@ -26,6 +26,10 @@ thermostat_app = typer.Typer(
     help="Thermostats configured in config/sensors.yaml.", no_args_is_help=True
 )
 app.add_typer(thermostat_app, name="thermostat")
+energy_app = typer.Typer(
+    help="Energy systems configured in config/sensors.yaml.", no_args_is_help=True
+)
+app.add_typer(energy_app, name="energy")
 
 
 def _alembic_config(settings: Settings):  # type: ignore[no-untyped-def]
@@ -267,13 +271,13 @@ def sensors_status() -> None:
             await engine.dispose()
 
     for sensor in asyncio.run(_run()):
-        kind = "thermostat, " if sensor["kind"] == "thermostat" else ""
+        kind = "" if sensor["kind"] == "sensor" else f"{sensor['kind']}, "
         typer.echo(f"{sensor['key']}  ({kind}{sensor['name']}, zone {sensor['zone']})")
         for name, m in sensor["measurements"].items():
             value = "-" if m["value"] is None else f"{m['value']} {m['unit'] or ''}".strip()
             flag = {True: "in range", False: "OUT OF RANGE", None: ""}[m["in_range"]]
             typer.echo(
-                f"  {name:<12} {value:<12} {m['status']:<12} {flag:<13} "
+                f"  {name:<24} {value:<14} {m['status']:<12} {flag:<13} "
                 f"confirmed {m['confirmed_through'] or 'never'}"
                 + (f"  error {m['sync_error']}" if m["sync_error"] else "")
             )
@@ -388,6 +392,63 @@ def thermostat_status() -> None:
                 f"  {c['requested_at']}  {c['outcome']:<11} {c['request']}"
                 + (f"  {c['error_code']}" if c["error_code"] else "")
             )
+
+
+@energy_app.command("status")
+def energy_status() -> None:
+    """Each energy system's live state from Home Assistant, and today's totals.
+
+    Read-only. Run it inside the container (make energy-status).
+    """
+    from hermes_home.clients.home_assistant import HomeAssistantClient
+    from hermes_home.config import load_sensors_config
+    from hermes_home.services.energy_service import EnergyService
+    from hermes_home.storage.engine import create_engine, create_session_factory
+
+    settings = Settings()
+    sensors = load_sensors_config(settings.config_dir)
+    if not sensors.energy_systems():
+        typer.echo("no energy system configured (a sensor with an energy: block)")
+        return
+
+    async def _run() -> list[dict]:
+        engine = create_engine(settings.database_url)
+        try:
+            async with HomeAssistantClient(
+                settings.home_assistant_url,
+                settings.home_assistant_token,
+                timeout_seconds=settings.home_assistant_timeout_seconds,
+            ) as client:
+                svc = EnergyService(
+                    session_factory=create_session_factory(engine),
+                    settings=settings,
+                    sensors=sensors,
+                    ha_client=client,
+                )
+                return [await svc.status(k) for k in sorted(sensors.energy_systems())]
+        finally:
+            await engine.dispose()
+
+    def show(value: object) -> str:
+        return "unknown" if value is None else str(value)
+
+    for system in asyncio.run(_run()):
+        now, today = system["now"], system["today"]
+        typer.echo(f"{system['key']}  ({system['name']}, zone {system['zone']})")
+        for flow, watts in now["power_w"].items():
+            typer.echo(f"  {flow:<24} {show(watts)} W")
+        typer.echo(f"  {'battery level':<24} {show(now['battery_level_percent'])} %")
+        typer.echo(f"  {'grid connected':<24} {show(now['grid_connected'])}")
+        for label, item in now["other"].items():
+            typer.echo(f"  {label:<24} {show(item['value'])} {item['unit'] or ''}".rstrip())
+        for name, kwh in (now["solar_forecast_kwh"] or {}).items():
+            typer.echo(f"  {'forecast ' + name:<24} {show(kwh)} kWh")
+        for what, why in now["problems"].items():
+            typer.echo(f"  PROBLEM {what}: {why}")
+        whole = "complete" if today["complete"] else "INCOMPLETE"
+        typer.echo(f"  today, {today['start']} to {today['end']} ({whole})")
+        for flow, kwh in (today["kwh"] or {}).items():
+            typer.echo(f"    {flow:<22} {show(kwh)} kWh")
 
 
 if __name__ == "__main__":

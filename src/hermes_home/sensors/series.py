@@ -15,8 +15,10 @@ as zero.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from itertools import islice, pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -63,17 +65,30 @@ class Segment:
 
 _TEMPERATURE = {"°c": "c", "c": "c", "°f": "f", "f": "f", "k": "k"}
 
+#: unit -> (dimension, size). Case matters here: mW is not MW.
+_SCALED = {
+    "W": ("power", 1.0),
+    "kW": ("power", 1e3),
+    "MW": ("power", 1e6),
+    "Wh": ("energy", 1.0),
+    "kWh": ("energy", 1e3),
+    "MWh": ("energy", 1e6),
+}
+
 
 def convert(value: float, from_unit: str | None, to_unit: str | None) -> float | None:
     """``value`` in ``to_unit``, or None when the units cannot be reconciled.
 
-    Only temperature is converted. Any other mismatch is not guessed at: a
+    Only temperature, power and energy are converted. Any other mismatch is not guessed at: a
     reading whose unit is not the one being reported becomes unknown.
     """
     if to_unit is None or from_unit == to_unit:
         return value
     if from_unit is None:
         return None
+    a, b = _SCALED.get(from_unit.strip()), _SCALED.get(to_unit.strip())
+    if a is not None and b is not None:
+        return value * a[1] / b[1] if a[0] == b[0] else None
     src = _TEMPERATURE.get(from_unit.strip().lower())
     dst = _TEMPERATURE.get(to_unit.strip().lower())
     if src is None or dst is None:
@@ -124,6 +139,82 @@ def segments(
             cut.append(Segment(seg.start, horizon, seg.value, seg.status))
     cut.append(Segment(max(horizon, start), end, None, NOT_YET_SYNCED))
     return cut
+
+
+def value_at(
+    steps: list[Step], moment: datetime, *, known_through: datetime | None
+) -> float | None:
+    """The value in force at ``moment``, or None when it is not known."""
+    if known_through is None or moment > known_through:
+        return None
+    index = bisect_right(steps, moment, key=lambda s: s.started_at) - 1
+    return steps[index].value if index >= 0 else None
+
+
+# --------------------------------------------------------------------------- #
+# Thinning
+# --------------------------------------------------------------------------- #
+
+
+def floor_to(moment: datetime, minutes: int) -> datetime:
+    """The start of the clock-aligned interval of ``minutes`` containing ``moment``."""
+    width = minutes * 60
+    seconds = int(moment.timestamp())
+    return datetime.fromtimestamp(seconds - seconds % width, tz=moment.tzinfo)
+
+
+def thin(steps: list[Step], *, end: datetime, minutes: int, total: bool) -> list[Step]:
+    """At most one known value per interval of ``minutes``, up to ``end``.
+
+    A gauge's known time within an interval becomes its time-weighted mean, so
+    averages (and the energy a power reading implies) survive; what is lost is
+    any peak shorter than the interval. A ``total`` keeps the reading in force
+    when the interval starts -- and at ``end`` itself -- so its advance between
+    two boundaries is exact.
+
+    Unknown spans keep their exact edges in both cases and are never averaged
+    over: a value either side of one is its own step.
+    """
+    width = timedelta(minutes=minutes)
+    out: list[Step] = []
+    run_start: datetime | None = None  # the known run being averaged
+    run_stop = end
+    weighted = 0.0
+
+    def close(at: datetime) -> None:
+        nonlocal run_start, weighted
+        if run_start is not None and not total:
+            mean = weighted / (at - run_start).total_seconds()
+            out.append(Step(run_start, round(mean, 3), "ok"))
+        run_start, weighted = None, 0.0
+
+    for i, step in enumerate(steps):
+        stop = min(steps[i + 1].started_at if i + 1 < len(steps) else end, end)
+        cursor = step.started_at
+        if step.value is None:
+            if cursor < end:
+                close(cursor)
+                out.append(step)
+            continue
+        while cursor < stop:
+            if run_start is None:
+                run_start = cursor
+                run_stop = min(floor_to(cursor, minutes) + width, end)
+                if total:
+                    out.append(Step(cursor, step.value, step.status))
+            piece_end = min(stop, run_stop)
+            weighted += step.value * (piece_end - cursor).total_seconds()
+            cursor = piece_end
+            if cursor == run_stop:
+                if total:
+                    run_start, weighted = None, 0.0
+                else:
+                    close(cursor)
+    if total:
+        last = next((s for s in reversed(steps) if s.started_at <= end), None)
+        if last is not None and last.value is not None:
+            out.append(Step(end, last.value, last.status))
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -303,20 +394,32 @@ def bucket_width(start: datetime, end: datetime, max_buckets: int) -> timedelta:
     return _BUCKET_WIDTHS[-1]
 
 
+def divide(segs: list[Segment], edges: list[datetime]) -> list[list[Segment]]:
+    """``segs`` cut into the consecutive windows between ``edges``, in one pass."""
+    out: list[list[Segment]] = []
+    first = 0
+    for start, stop in pairwise(edges):
+        while first < len(segs) and segs[first].end <= start:
+            first += 1
+        inside: list[Segment] = []
+        for seg in islice(segs, first, None):
+            if seg.start >= stop:
+                break
+            inside.append(Segment(max(seg.start, start), min(seg.end, stop), seg.value, seg.status))
+        out.append(inside)
+    return out
+
+
 def buckets(
     segs: list[Segment], *, start: datetime, end: datetime, max_buckets: int
 ) -> tuple[timedelta, list[dict[str, Any]]]:
     """min / mean / max per bucket, each with how much of it was known."""
     width = bucket_width(start, end, max_buckets)
+    edges = [start]
+    while edges[-1] < end:
+        edges.append(min(edges[-1] + width, end))
     out: list[dict[str, Any]] = []
-    cursor = start
-    while cursor < end:
-        stop = min(cursor + width, end)
-        inside = [
-            Segment(max(s.start, cursor), min(s.end, stop), s.value, s.status)
-            for s in segs
-            if s.end > cursor and s.start < stop
-        ]
+    for cursor, inside in zip(edges, divide(segs, edges), strict=False):
         stats = summarize(inside)
         out.append(
             {
@@ -327,5 +430,66 @@ def buckets(
                 "known_fraction": stats["known_fraction"],
             }
         )
-        cursor = stop
     return width, out
+
+
+# --------------------------------------------------------------------------- #
+# Cumulative meters
+# --------------------------------------------------------------------------- #
+
+#: A fall to below this share of the previous reading is the meter restarting
+#: from zero; a smaller fall is noise. Home Assistant's own rule for
+#: ``total_increasing``, so our totals agree with its Energy dashboard.
+_RESET_BELOW = 0.9
+
+
+@dataclass(frozen=True)
+class Advance:
+    """How far a meter moved, and the part of the window that is known for."""
+
+    amount: float | None
+    known_from: datetime | None
+    known_to: datetime | None
+    complete: bool
+
+
+def advances(
+    steps: list[Step], edges: list[datetime], *, known_through: datetime | None
+) -> list[Advance]:
+    """How far a cumulative meter advanced in each window between ``edges``.
+
+    From the first known reading in the window to the last. An unknown span in
+    between loses nothing: the meter kept counting while nobody read it.
+    Unknown time at either end is a different matter -- what was used then is
+    not known -- so the result says which part it covers and is not
+    ``complete``.
+    """
+    segs = segments(steps, start=edges[0], end=edges[-1], known_through=known_through)
+    starts = [s.started_at for s in steps]
+    out: list[Advance] = []
+    for (start, stop), inside in zip(pairwise(edges), divide(segs, edges), strict=True):
+        known = [s for s in inside if s.value is not None]
+        if not known:
+            out.append(Advance(None, None, None, False))
+            continue
+        readings = [s.value for s in known]
+        known_to = known[-1].end
+        # The reading at the closing boundary includes everything before it,
+        # so it belongs to this window as well as opening the next.
+        closing = min(stop, known_through) if known_through is not None else stop
+        in_force = steps[bisect_right(starts, closing) - 1]
+        if in_force.value is not None:
+            readings.append(in_force.value)
+            known_to = closing
+        amount = 0.0
+        for before, after in pairwise(readings):
+            amount += after if after < before * _RESET_BELOW else after - before
+        out.append(
+            Advance(
+                amount,
+                known[0].start,
+                known_to,
+                complete=known[0].start == start and known_to == stop,
+            )
+        )
+    return out

@@ -68,7 +68,8 @@ sensors:
   `aliases`. Pointing a measurement at a different `entity` continues the same
   history.
 - **Measurement names** are any lowercase slug.
-- **Units.** Temperatures in another unit than `unit` are converted (°C, °F, K).
+- **Units.** Temperatures in another unit than `unit` are converted (°C, °F, K),
+  as are power (W, kW, MW) and energy (Wh, kWh, MWh).
   Any other mismatch is reported as `unit_mismatch` — unknown — rather than
   compared.
 - **Ranges** may be one-sided. `night` replaces `range` between two local
@@ -111,6 +112,9 @@ Unknown reasons: `unavailable` (HA lost the device), `unknown` (HA reported
 unknown or a non-number), `no_record` (HA held nothing), `before_record`
 (before this measurement's history begins), `not_yet_synced` (after the last
 sync), `unit_mismatch`.
+
+Energy systems are left out of `home_list_sensors` unless named, and listed
+under `energy_systems_omitted`, with a hint naming the energy tools.
 
 ## Thermostats
 
@@ -184,9 +188,73 @@ The HA client can POST only to `climate.set_temperature`, `set_hvac_mode` and
 `set_preset_mode`, and only for a `climate.*` entity. Any other call is
 refused in the client itself.
 
+## Energy systems
+
+A home battery, solar and grid connection is a sensor with an `energy:` block.
+In this house it is a Powerwall 3. Nothing in the code names Tesla: the block
+says which measurement is which flow.
+
+```yaml
+  powerwall:
+    name: Powerwall 3
+    location: left_walkway
+    energy:
+      totals: {solar: solar_energy, home: home_energy, grid_import: grid_import_energy}
+      power: {solar: solar_power, home: home_power}
+      battery_level: battery_level
+      grid_connected: grid_connected
+      live: {operation_mode: select.powerwall_tedapi_operation_mode}
+    measurements:
+      solar_energy: {entity: sensor.powerwall_tedapi_solar_energy_produced, total: true, every_minutes: 15}
+      solar_power:  {entity: sensor.powerwall_tedapi_solar_power, unit: W, every_minutes: 5}
+```
+
+The full version is in `config/sensors.example.yaml`. The flows are `solar`,
+`home`, `grid_import`, `grid_export`, `battery_charge` and `battery_discharge`.
+Each direction is its own measurement, so no reader has to know what a negative
+number means.
+
+**Use the Energy dashboard's entities** for `totals`, so both give the same
+answer. Integrations offer near-duplicates such as gross and net.
+
+**Thinning.** A Powerwall reports about every 30 seconds, which is roughly 2,900
+rows a day for each measurement. `every_minutes` stores at most one value per
+clock-aligned interval:
+
+- A power reading becomes its time-weighted average, so energy is preserved. A
+  peak shorter than the interval is not: "highest" means highest 5-minute average.
+- A `total` keeps its reading at each boundary, so differences are exact.
+- An unknown span keeps its exact edges and is never averaged over.
+- The record is up to one interval behind, and is not called `stale` for that.
+
+**Totals are differences.** A meter that keeps counting through an outage loses
+nothing, so a gap *inside* a period does not affect its total. A gap at either
+end does. The figure then says `complete: false` and which part it `covers`. A
+fall of more than 10% is read as the meter restarting from zero; a smaller one is
+noise. This is HA's own rule.
+
+**Estimates.** `self_powered_percent` is the share of home use not matched by
+grid import. `solar_used_at_home_percent` is the share of solar not matched by
+export. Both come from totals alone, so grid energy that passes through the
+battery blurs them.
+
+**Outages.** `grid_connected` with `range: {min: 1}` makes each outage an
+`out_of_range` span in `home_sensor_history(sensor="powerwall",
+measurement="grid_connected")`.
+
+**Forecast.** `forecast.today`, `remaining_today` and `tomorrow` each list one
+measurement per roof plane, and are summed. If one plane is unknown, so is the
+sum. Daily history sets the forecast as it stood five minutes before midnight
+beside what was produced. Leave `forecast` out until HA has the entities: a
+missing one is an error on every sync.
+
+**Read-only.** Reserve, mode and dispatch cannot be changed from here. The HA
+client still refuses every service outside `climate`.
+
 ## Operations
 
 ```bash
+make energy-status       # live flows, battery, grid and forecast, with today's totals
 make sensors-status      # latest value, status, range verdict and sync point per measurement
 make sensors-discover    # HA sensor entities, with a stub for the unconfigured ones
                          # (and a thermostat stub for each unconfigured climate.* entity)

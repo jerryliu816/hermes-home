@@ -635,6 +635,14 @@ class MeasurementConfig(BaseModel):
     #: mean is then the share of time spent heating. A state not listed here is
     #: stored as unknown, never as 0.
     states: dict[str, float] | None = None
+    #: Store at most one value per clock-aligned interval this long. For a
+    #: sensor that reports every few seconds: a power reading becomes its
+    #: average over the interval, a ``total`` its value at the interval's start.
+    #: Omit to keep every change. Divides an hour, so intervals meet the clock.
+    every_minutes: Literal[5, 10, 15, 30, 60] | None = None
+    #: A cumulative meter (lifetime kWh). What matters is how far it advanced,
+    #: so it is answered by difference and never averaged.
+    total: bool = False
 
     @field_validator("states", mode="before")
     @classmethod
@@ -656,6 +664,10 @@ class MeasurementConfig(BaseModel):
             )
         if self.states is not None and not self.states:
             raise ValueError("states, when given, must map at least one state")
+        if self.states is not None and self.every_minutes is not None:
+            raise ValueError("every_minutes would average text states; leave it out")
+        if self.total and (self.states is not None or self.range is not None):
+            raise ValueError("a total is a cumulative meter; it takes no states or range")
 
     @property
     def source(self) -> str:
@@ -713,6 +725,80 @@ class ThermostatConfig(BaseModel):
                 )
 
 
+#: The flows of a home energy system. Each direction has its own name, so no
+#: reader ever has to know which sign means charging or exporting.
+ENERGY_FLOWS = (
+    "solar",
+    "home",
+    "grid_import",
+    "grid_export",
+    "battery_charge",
+    "battery_discharge",
+)
+
+
+class EnergyForecastConfig(BaseModel):
+    """Expected solar production, as measurement names of the same sensor.
+
+    Each is a list because a forecast integration makes one set of entities per
+    roof plane. The planes are summed, and one unknown plane makes the sum
+    unknown rather than quietly smaller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    today: list[str] = Field(default_factory=list)
+    remaining_today: list[str] = Field(default_factory=list)
+    tomorrow: list[str] = Field(default_factory=list)
+
+
+class EnergyConfig(BaseModel):
+    """Makes a sensor an energy system: which measurement plays which part.
+
+    Values are measurement names, stated rather than inferred from entity IDs:
+    integrations offer near-duplicates (gross and net, signed and split), and a
+    wrong guess would be a plausible, wrong number.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: flow -> cumulative kWh measurement (``total: true``).
+    totals: dict[str, str]
+    #: flow -> power measurement.
+    power: dict[str, str] = Field(default_factory=dict)
+    battery_level: str | None = None
+    #: 1 while connected to the grid, 0 while not.
+    grid_connected: str | None = None
+    forecast: EnergyForecastConfig = Field(default_factory=EnergyForecastConfig)
+    #: label -> entity, read live by home_energy_status and never stored.
+    live: dict[str, str] = Field(default_factory=dict)
+
+    def model_post_init(self, _context: Any) -> None:
+        if not self.totals:
+            raise ValueError("energy needs at least one entry in totals")
+        for group in (self.totals, self.power):
+            for flow in group:
+                if flow not in ENERGY_FLOWS:
+                    raise ValueError(
+                        f"energy flow {flow!r} is not one of {', '.join(ENERGY_FLOWS)}"
+                    )
+        for label, entity in self.live.items():
+            if not _SLUG.match(label) or "." not in entity:
+                raise ValueError(f"live entry {label!r}: {entity!r} must be slug: entity id")
+
+    def roles(self) -> list[tuple[str, str]]:
+        """Every (role, measurement name) this block refers to."""
+        found = [(f"totals.{flow}", name) for flow, name in self.totals.items()]
+        found += [(f"power.{flow}", name) for flow, name in self.power.items()]
+        for role in ("battery_level", "grid_connected"):
+            name = getattr(self, role)
+            if name is not None:
+                found.append((role, name))
+        for role in ("today", "remaining_today", "tomorrow"):
+            found += [(f"forecast.{role}", name) for name in getattr(self.forecast, role)]
+        return found
+
+
 class SensorConfig(BaseModel):
     """One physical device and where it is.
 
@@ -730,6 +816,14 @@ class SensorConfig(BaseModel):
     measurements: dict[str, MeasurementConfig]
     #: Present only for a thermostat Hermes may set.
     thermostat: ThermostatConfig | None = None
+    #: Present only for an energy system (solar, battery, grid).
+    energy: EnergyConfig | None = None
+
+    @property
+    def kind(self) -> str:
+        if self.thermostat is not None:
+            return "thermostat"
+        return "energy" if self.energy is not None else "sensor"
 
     def model_post_init(self, _context: Any) -> None:
         if not self.measurements:
@@ -738,6 +832,29 @@ class SensorConfig(BaseModel):
             if not _SLUG.match(name):
                 raise ValueError(
                     f"measurement name {name!r} must be a lowercase slug, e.g. 'temperature'"
+                )
+        if self.thermostat is not None and self.energy is not None:
+            raise ValueError(f"sensor {self.name!r} cannot be both a thermostat and energy")
+        self._check_energy_roles()
+
+    def _check_energy_roles(self) -> None:
+        roles = self.energy.roles() if self.energy is not None else []
+        for role, name in roles:
+            measurement = self.measurements.get(name)
+            if measurement is None:
+                raise ValueError(f"energy {role} names unknown measurement {name!r}")
+            if measurement.total != role.startswith("totals."):
+                raise ValueError(
+                    f"energy {role}: measurement {name!r} must "
+                    + ("not have" if measurement.total else "have")
+                    + " total: true"
+                )
+        used = {name for role, name in roles if role.startswith("totals.")}
+        for name, measurement in self.measurements.items():
+            if measurement.total and name not in used:
+                raise ValueError(
+                    f"measurement {name!r} has total: true but no entry in energy.totals, "
+                    "so nothing could report it"
                 )
 
 
@@ -757,6 +874,10 @@ class SensorsConfig(BaseModel):
     def thermostats(self) -> dict[str, SensorConfig]:
         """Sensors that can be set, by key."""
         return {k: s for k, s in sorted(self.sensors.items()) if s.thermostat is not None}
+
+    def energy_systems(self) -> dict[str, SensorConfig]:
+        """Sensors that are energy systems, by key."""
+        return {k: s for k, s in sorted(self.sensors.items()) if s.energy is not None}
 
 
 def load_sensors_config(config_dir: Path) -> SensorsConfig:

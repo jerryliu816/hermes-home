@@ -182,7 +182,7 @@ mcp/        MCP transport: server + tool definitions
 services/   read-side logic, shared by both transports so they cannot drift
 ingest/     pipeline, worker, dedupe, freshness, correlation, retention
 health/     camera health monitor, historical coverage algebra
-sensors/    sensor recorder (HA history -> sensor_states), step-function math, discovery
+sensors/    sensor recorder (HA history -> sensor_states), step-function and meter math, discovery
 storage/    models, engine, repositories, migrations
 clients/    outbound adapters (home_assistant; a future tesla.py is a peer)
 vision/     provider protocol, mock, anthropic, prompts
@@ -199,7 +199,12 @@ Dependency rule: `api`/`mcp` → `services` → `ingest`/`storage`/`clients`/`vi
 **Another camera brand.** Entity IDs in `cameras.yaml`, plus possibly
 `event_image_strategy`. No code.
 
-**Another event domain** (Powerwall, sensors, security). A payload model and a
+**Another sensor or energy system.** `sensors.yaml` only; an energy system is a
+sensor with an `energy:` block. Readings are not events: a battery reports
+continuously, and only an occurrence (a grid outage, say) would belong in
+`events`.
+
+**Another event domain** (security, appliances). A payload model and a
 registry entry. No migration. Every query, the retention job, the correlator and
 the MCP tools keep working, because none of them knows what a camera is.
 

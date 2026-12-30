@@ -181,6 +181,27 @@ codes are listed in [sensors.md](sensors.md#thermostats).
 Past thermostat behaviour is `home_sensor_history` with
 `measurement="temperature" | "humidity" | "setpoint" | "heating"`.
 
+### `home_energy_status(system=None)`
+
+Each configured energy system read live from Home Assistant. `now` has
+`power_w` (one entry per direction, never negative), `battery_level_percent`,
+`grid_connected`, `solar_forecast_kwh` (`null` when none is configured), `other`
+(operating mode and the like) and `problems`, which names every value that could
+not be read. Those values are `null`; one failure does not affect the rest.
+`today` is energy so far today from the stored record, up to its `end`.
+
+### `home_energy_history(start_time, end_time, period="auto", system=None)`
+
+Energy in kWh per flow for the window (`total`) and for each local `hour`,
+`day`, `week` or `month` in it (`periods`, at most 75). Defaults to today so far.
+A window reaching now ends at the last sync. `complete: false` comes with
+`covers`: the part each figure is known for. `kwh: null` means nothing is known.
+`partial` marks a calendar period the window cuts short. See
+[sensors.md](sensors.md#energy-systems).
+
+Power over time, battery level and outages are `home_sensor_history` with the
+measurements listed under `history_measurements`.
+
 ## Coverage: how a negative answer stays honest
 
 Any bounded, place-filtered query carries a `coverage` block, so a caller can

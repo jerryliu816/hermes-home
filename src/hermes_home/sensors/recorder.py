@@ -29,6 +29,7 @@ from hermes_home.clients.home_assistant import HomeAssistantClient
 from hermes_home.config import MeasurementConfig, SensorsConfig, Settings
 from hermes_home.core.errors import HomeAssistantError
 from hermes_home.core.time import now_utc
+from hermes_home.sensors.series import Step, floor_to, thin
 from hermes_home.storage.engine import session_scope
 from hermes_home.storage.models import SensorState, SensorStatus, SensorSyncState
 from hermes_home.storage.repositories import SensorRepository
@@ -74,7 +75,8 @@ def classify(raw: str, states: dict[str, float] | None = None) -> tuple[float | 
         return None, SensorStatus.UNKNOWN
     if not math.isfinite(value):
         return None, SensorStatus.UNKNOWN
-    return value, SensorStatus.OK
+    # HA reports an idle battery as "-0.0"; adding zero drops the sign.
+    return value + 0.0, SensorStatus.OK
 
 
 class SensorRecorder:
@@ -162,6 +164,10 @@ class SensorRecorder:
     async def _sync_measurement(self, key: str, name: str, cfg: MeasurementConfig) -> int:
         moment = now_utc()
         until = moment - RECORDER_LAG
+        if cfg.every_minutes is not None:
+            # Only whole intervals: an average over part of one would have to
+            # be rewritten once the rest of it had happened.
+            until = floor_to(until, cfg.every_minutes)
 
         async with session_scope(self._session_factory) as session:
             repo = SensorRepository(session)
@@ -203,7 +209,7 @@ class SensorRecorder:
 
             if unit is not None:
                 sync.unit = str(unit)[:32]
-            added = await self._store(repo, key, name, cursor, history, sync.unit, cfg.states)
+            added = await self._store(repo, key, name, cursor, history, sync.unit, cfg, until)
             sync.synced_through = until
             sync.last_success_at = moment
             sync.last_error = None
@@ -219,7 +225,8 @@ class SensorRecorder:
         cursor: datetime,
         history: list[tuple[datetime, str]],
         unit: str | None,
-        states: dict[str, float] | None = None,
+        cfg: MeasurementConfig,
+        until: datetime,
     ) -> int:
         last = await repo.last_state(key, name)
         added = 0
@@ -251,8 +258,16 @@ class SensorRecorder:
             if changed(None, SensorStatus.NO_RECORD):
                 add(cursor, None, SensorStatus.NO_RECORD, None)
 
-        for at, raw in history:
-            value, status = classify(raw, states)
-            if changed(value, status):
-                add(max(at, cursor), value, status, raw)
+        readings = [(max(at, cursor), raw, *classify(raw, cfg.states)) for at, raw in history]
+        if cfg.every_minutes is None:
+            for at, raw, value, status in readings:
+                if changed(value, status):
+                    add(at, value, status, raw)
+            return added
+
+        steps = [Step(at, value, status) for at, _, value, status in readings]
+        for step in thin(steps, end=until, minutes=cfg.every_minutes, total=cfg.total):
+            if changed(step.value, step.status):
+                # No raw state: a thinned value may be one HA never reported.
+                add(step.started_at, step.value, step.status, None)
         return added

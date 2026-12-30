@@ -6,6 +6,7 @@ with their offset, which is unambiguous and is what a reader reasons in.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -15,7 +16,7 @@ from hermes_home.config import MeasurementConfig, SensorConfig, SensorsConfig, S
 from hermes_home.core.time import ensure_utc, now_utc, to_display_tz
 from hermes_home.sensors import series
 from hermes_home.sensors.series import Step
-from hermes_home.storage.models import SensorState, SensorStatus
+from hermes_home.storage.models import SensorStatus
 from hermes_home.storage.repositories import SensorRepository
 
 #: At most this many spans of each kind per series, so one flapping sensor
@@ -25,6 +26,28 @@ MAX_SPANS = 20
 
 def _r(value: float | None) -> float | None:
     return None if value is None else round(value, 2)
+
+
+def to_steps(rows: Iterable[Any], unit: str | None) -> list[Step]:
+    """Stored rows as steps in ``unit``; a value that cannot be converted is unknown."""
+    steps: list[Step] = []
+    for row in rows:
+        value = row.value
+        status = row.status
+        if value is not None:
+            value = series.convert(value, row.unit, unit)
+            if value is None:
+                status = series.UNIT_MISMATCH
+        steps.append(Step(row.started_at, value, status))
+    return steps
+
+
+def stale_after_seconds(settings: Settings, cfg: MeasurementConfig) -> float:
+    """When a measurement's record stops being believable as current.
+
+    One stored per interval is up to an interval behind by design.
+    """
+    return settings.sensor_stale_after_seconds + (cfg.every_minutes or 0) * 60
 
 
 class SensorService:
@@ -68,20 +91,17 @@ class SensorService:
                 )
         return keys, None
 
+    def set_aside_energy(self, keys: list[str]) -> tuple[list[str], list[str]]:
+        """(other sensors, energy systems). For listings nobody named a sensor in.
+
+        An energy system has many times the measurements of a thermometer, and
+        would bury the temperatures in a list asked for to see them.
+        """
+        energy = self._sensors.energy_systems()
+        return [k for k in keys if k not in energy], [k for k in keys if k in energy]
+
     def _unit(self, cfg: MeasurementConfig, sync_unit: str | None) -> str | None:
         return cfg.unit or sync_unit
-
-    def _steps(self, rows: list[SensorState], unit: str | None) -> list[Step]:
-        steps: list[Step] = []
-        for row in rows:
-            value = row.value
-            status = row.status
-            if value is not None:
-                value = series.convert(value, row.unit, unit)
-                if value is None:
-                    status = series.UNIT_MISMATCH
-            steps.append(Step(row.started_at, value, status))
-        return steps
 
     def _range(self, cfg: MeasurementConfig) -> dict[str, Any] | None:
         if cfg.range is None:
@@ -122,7 +142,7 @@ class SensorService:
             "name": cfg.name,
             "aliases": list(cfg.aliases),
             "zone": cfg.location,
-            "kind": "thermostat" if thermostat else "sensor",
+            "kind": cfg.kind,
             "thermostat_entity": thermostat.entity if thermostat else None,
         }
 
@@ -134,11 +154,11 @@ class SensorService:
         unit = self._unit(cfg, sync.unit if sync else None)
         value = status = None
         if last is not None:
-            [step] = self._steps([last], unit)
+            [step] = to_steps([last], unit)
             value, status = step.value, step.status
         synced_through = sync.synced_through if sync else None
         stale = synced_through is None or (
-            (now - synced_through).total_seconds() > self._settings.sensor_stale_after_seconds
+            (now - synced_through).total_seconds() > stale_after_seconds(self._settings, cfg)
         )
         if stale:
             # The stored value may well still be right, but nothing confirms
@@ -190,6 +210,16 @@ class SensorService:
                     }
                 )
                 continue
+            if m.total:
+                out.append(
+                    self._header(key, cfg)
+                    | {
+                        "measurement": measurement,
+                        "error": f"{measurement!r} is a cumulative meter, so its average and "
+                        "range mean nothing; use home_energy_history for how much it advanced",
+                    }
+                )
+                continue
             out.append(
                 self._header(key, cfg)
                 | await self._series(key, measurement, m, start, end, max_buckets)
@@ -209,7 +239,7 @@ class SensorService:
         unit = self._unit(cfg, sync.unit if sync else None)
         rows = await self._repo.states_between(key, name, start=start, end=end)
         segs = series.segments(
-            self._steps(rows, unit),
+            to_steps(rows, unit),
             start=start,
             end=end,
             known_through=sync.synced_through if sync else None,
