@@ -195,8 +195,8 @@ be set to store the name it reports, kept apart from the description and
 labelled as the camera's claim. Leave that setting out and no name is stored.
 
 **Cloud or local, and never silently both.** Camera analysis runs on Anthropic
-or on a vision model served by Ollama on the same machine — `make vision-local`
-and `make vision-anthropic` switch between them, validating first and undoing
+or on a vision model served by Ollama or oMLX on the same machine —
+`make vision-local`, `make vision-omlx` and `make vision-anthropic` switch between them, validating first and undoing
 themselves if the service does not come back. With the local model, frames
 never leave the house and there is no per-event bill. There is no fallback in
 either direction: if the selected model is down, the event is still recorded
@@ -376,6 +376,7 @@ fails immediately with the offending name, rather than at 3am on a real event.
 | `mock` (default) | nothing | `scene-v1` | Deterministic, seeded from the image hash. Fully functional. |
 | `anthropic` | `ANTHROPIC_API_KEY` | `scene-v1` | Structured output via the Messages API, with prompt caching. |
 | `ollama` | Ollama running natively, and an installed vision model in `VISION_MODEL` (e.g. `gemma4:31b`) | `scene-v1+ollama-json-4` | Native `/api/chat` with the observation JSON schema as `format`. No key, no per-call cost. |
+| `omlx` | oMLX running natively, and an installed vision model's id in `VISION_MODEL` | `scene-v1+omlx-json-4` | `/v1/chat/completions` with the same schema as `response_format`. Same prompt, validation and limits as `ollama`. No per-call cost. |
 
 Exactly one provider handles every camera, and there is no fallback: if the
 selected provider is down, the analysis is stored as failed and the event is
@@ -385,7 +386,7 @@ were made with; nothing is reanalyzed (the images were never kept).
 `VISION_MODEL` defaults to `claude-sonnet-5` ($2/$10 per Mtok). This fires on
 every camera event, so the cost knob is deliberate and is one line:
 `claude-opus-5` ($5/$25) if accuracy disappoints, `claude-haiku-4-5` ($1/$5)
-once volume grows. With `VISION_PROVIDER=ollama`, startup refuses a `claude-*`
+once volume grows. With `ollama` or `omlx`, startup refuses a `claude-*`
 model name: choosing a local model has to be deliberate.
 
 #### Local vision with Ollama
@@ -466,10 +467,11 @@ does not come back ready.
 |---|---|
 | `make vision-status` | What is running and on which image/commit, the provider in use vs. `.env`, readiness, the last five analyses, Ollama's version, limits and loaded models, memory pressure, and a warning if Docker Desktop will not start at sign-in |
 | `make vision-local` | Switch new analyses to the local model (`gemma4:31b` by default) |
+| `OMLX_MODEL=<id> OMLX_PORT=<port> make vision-omlx` | Switch new analyses to an oMLX model. Port defaults to 8000; both are remembered in `.env` |
 | `make vision-anthropic` | Switch new analyses back to Anthropic |
 | `make vision-local CHECK=1` / `make vision-anthropic CHECK=1` | Dry run: every check and validation, nothing changed |
 
-The `make` targets call `scripts/vision.sh status|local|anthropic [--check]`,
+The `make` targets call `scripts/vision.sh status|local|omlx|anthropic [--check]`,
 which can also be run directly. A switch:
 
 1. **Checks the image.** On the first switch to local, when the running image

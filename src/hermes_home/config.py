@@ -19,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from hermes_home.core.errors import ConfigError
@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     # Vision. One provider for every camera, chosen here and nowhere else.
     # There is deliberately no fallback: an outage of the selected provider is
     # recorded as a failed analysis, never quietly answered by a different one.
-    vision_provider: Literal["mock", "anthropic", "ollama"] = "mock"
+    vision_provider: Literal["mock", "anthropic", "ollama", "omlx"] = "mock"
     vision_model: str = "claude-sonnet-5"
     anthropic_api_key: str = ""
     #: Total deadline for ONE analysis attempt, end to end. For Ollama that
@@ -96,6 +96,17 @@ class Settings(BaseSettings):
     #: Per-request keep_alive, e.g. "30m". Unset leaves Ollama's own default.
     #: Never changes Ollama's global configuration.
     ollama_keep_alive: str | None = None
+
+    # oMLX (only read when VISION_PROVIDER=omlx). Its OpenAI-compatible server
+    # has no Ollama API, so it needs its own provider, not just another URL.
+    #: Server origin without /v1. From inside the container use
+    #: http://host.docker.internal:<port>.
+    omlx_base_url: str = "http://127.0.0.1:8000"
+    omlx_max_tokens: int = Field(default=2048, ge=256, le=8192)
+    #: Sent as the chat template's ``enable_thinking``; "omit" sends nothing.
+    omlx_think: Literal["omit", "true", "false"] = "false"
+    #: Only needed when oMLX does not allow unauthenticated inference.
+    omlx_api_key: str = ""
 
     # Ingest worker
     ingest_worker_concurrency: int = Field(default=1, ge=1, le=16)
@@ -224,26 +235,27 @@ class Settings(BaseSettings):
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @field_validator("ollama_base_url")
+    @field_validator("ollama_base_url", "omlx_base_url")
     @classmethod
-    def _validate_ollama_base_url(cls, value: str) -> str:
-        """A bare native API origin: no credentials, query, fragment or API path.
+    def _validate_local_base_url(cls, value: str, info: ValidationInfo) -> str:
+        """A bare server origin: no credentials, query, fragment or API path.
 
         Errors name the problem but never echo the value, which could carry a
         credential someone pasted into it.
         """
+        name = (info.field_name or "").upper()
         value = value.strip().rstrip("/")
         parts = urlsplit(value)
         if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("OLLAMA_BASE_URL must be an http(s) URL with a host")
+            raise ValueError(f"{name} must be an http(s) URL with a host")
         if parts.username or parts.password:
-            raise ValueError("OLLAMA_BASE_URL must not contain credentials")
+            raise ValueError(f"{name} must not contain credentials")
         if parts.query or parts.fragment:
-            raise ValueError("OLLAMA_BASE_URL must not contain a query or fragment")
+            raise ValueError(f"{name} must not contain a query or fragment")
         if parts.path.rstrip("/").endswith(("/v1", "/api")):
             raise ValueError(
-                "OLLAMA_BASE_URL is the native API base without /v1 or /api, "
-                "e.g. http://host.docker.internal:11434"
+                f"{name} is the server address without /v1 or /api, "
+                "e.g. http://host.docker.internal:<port>"
             )
         return value
 
@@ -319,7 +331,7 @@ class Settings(BaseSettings):
             raise ConfigError(
                 "missing required configuration: " + ", ".join(missing) + ". See .env.example."
             )
-        self.validate_ollama_selection()
+        self.validate_local_selection()
 
     def validate_dashboard_password(self) -> None:
         """Refuse a password too weak for a page the whole LAN can reach.
@@ -333,24 +345,24 @@ class Settings(BaseSettings):
                 "(leave it empty to turn the dashboard off)"
             )
 
-    def validate_ollama_selection(self) -> None:
-        """Checks that make choosing Ollama a deliberate, workable act.
+    def validate_local_selection(self) -> None:
+        """Checks that make choosing a local model (Ollama or oMLX) a deliberate, workable act.
 
         Called from :meth:`require_for_runtime` and again when the provider is
         built. The second call matters: the container starts uvicorn's app
         factory directly, which never passes through the CLI's runtime check.
         """
-        if self.vision_provider != "ollama":
+        if self.vision_provider not in ("ollama", "omlx"):
             return
         if self.vision_model.startswith("claude-"):
-            # The default model name is Anthropic's. Selecting Ollama without
+            # The default model name is Anthropic's. Selecting a local runner without
             # choosing a local model would send a request bound to fail on every
             # event; make the choice explicit instead.
             raise ConfigError(
-                "VISION_PROVIDER=ollama needs VISION_MODEL set to an installed local "
-                "vision model (e.g. gemma4:31b), not a Claude model name"
+                f"VISION_PROVIDER={self.vision_provider} needs VISION_MODEL set to an "
+                "installed local vision model (e.g. gemma4:31b), not a Claude model name"
             )
-        # Enforced for Ollama only, where long timeouts are expected. Applying it
+        # Enforced for local models only, where long timeouts are expected. Applying it
         # to an existing Anthropic deployment could refuse to start a service
         # that runs fine today, and that path is not changing here.
         if self.ingest_lease_seconds <= self.analysis_budget_seconds:

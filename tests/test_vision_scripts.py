@@ -117,7 +117,7 @@ def test_vision_script_parses() -> None:
 def test_vision_script_without_a_command_prints_usage() -> None:
     result = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
     assert result.returncode == 2
-    for command in ("status", "local", "anthropic", "--check"):
+    for command in ("status", "local", "omlx", "anthropic", "--check"):
         assert command in result.stdout
 
 
@@ -128,7 +128,10 @@ def _script_settings(name: str) -> dict[str, str]:
     values = dict(re.findall(r'"([A-Z_]+)=([^"]*)"', block.group(1)))
     values["VISION_MODEL"] = values["VISION_MODEL"].replace("$LOCAL_MODEL", "gemma4:31b")
     values["VISION_MODEL"] = values["VISION_MODEL"].replace("$ANTHROPIC_MODEL", "claude-sonnet-5")
-    return values
+    return {
+        k: v.replace("@OMLX_MODEL@", "some-vlm").replace("@OMLX_PORT@", "8000")
+        for k, v in values.items()
+    }
 
 
 def _settings(values: dict[str, str], **extra) -> Settings:
@@ -146,6 +149,14 @@ def test_local_switch_settings_pass_the_application_s_own_checks() -> None:
     settings.require_for_runtime()
     assert settings.vision_provider == "ollama"
     assert settings.ingest_lease_seconds > settings.analysis_budget_seconds
+
+
+def test_omlx_switch_settings_pass_the_application_s_own_checks() -> None:
+    settings = _settings(_script_settings("OMLX_SETTINGS"))
+    settings.require_for_runtime()
+    assert settings.vision_provider == "omlx"
+    assert settings.vision_model == "some-vlm"
+    assert settings.omlx_base_url == "http://host.docker.internal:8000"
 
 
 def test_anthropic_switch_settings_restore_the_original_timing() -> None:
