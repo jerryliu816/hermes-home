@@ -64,6 +64,10 @@ PROMPT_VERSION = "scene-v1"
 #: guessed zero, the exact failure the null rules exist to prevent.
 OLLAMA_PROMPT_VERSION = f"{PROMPT_VERSION}+ollama-json-4"
 
+#: The same text sent through oMLX. The number tracks the shared guidance, so
+#: bump it together with the Ollama one.
+OMLX_PROMPT_VERSION = f"{PROMPT_VERSION}+omlx-json-4"
+
 BASE_VISION_PROMPT = """\
 You analyze a single still frame from a residential security camera and return \
 structured observations.
@@ -151,8 +155,9 @@ def build_user_prompt(context: CameraEventContext) -> str:
     return "\n".join(lines)
 
 
-#: Appended to the user prompt for Ollama only. Anthropic's structured-output
-#: API binds the schema itself. Ollama constrains decoding with ``format``, and
+#: Appended to the user prompt for local models only (Ollama and oMLX).
+#: Anthropic's structured-output API binds the schema itself. Ollama constrains
+#: decoding with ``format`` (oMLX with ``response_format``), and
 #: Ollama's own structured-output guidance also recommends saying so in the
 #: prompt. It restates, and never relaxes, the null rules.
 OLLAMA_JSON_GUIDANCE = """

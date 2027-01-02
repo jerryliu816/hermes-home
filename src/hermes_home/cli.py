@@ -161,7 +161,7 @@ def vision_check() -> None:
 
     settings = Settings()
     typer.echo(f"provider: {settings.vision_provider}")
-    if settings.vision_provider != "ollama":
+    if settings.vision_provider not in ("ollama", "omlx"):
         typer.echo("no metadata check for this provider; nothing was contacted")
         return
     provider = build_provider(settings)

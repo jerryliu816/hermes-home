@@ -117,6 +117,8 @@ class OllamaVisionProvider:
     """Scene analysis via a local Ollama vision model."""
 
     name = "ollama"
+    prompt_version = OLLAMA_PROMPT_VERSION
+    chat_path = "/api/chat"
 
     def __init__(
         self,
@@ -131,7 +133,7 @@ class OllamaVisionProvider:
         max_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         if not model or not model.strip():
-            raise ValueError("OllamaVisionProvider requires an explicit model name")
+            raise ValueError(f"{type(self).__name__} requires an explicit model name")
         if think not in ("omit", "true", "false"):
             raise ValueError("think must be 'omit', 'true' or 'false'")
         self._base_url = base_url.rstrip("/")
@@ -141,6 +143,7 @@ class OllamaVisionProvider:
         self._think = think
         self._keep_alive = keep_alive
         self._max_response_bytes = max_response_bytes
+        self._headers: dict[str, str] = {}
         # An injected client belongs to whoever injected it; only a client made
         # here is closed here.
         self._owns_client = client is None
@@ -211,19 +214,19 @@ class OllamaVisionProvider:
         try:
             async with asyncio.timeout(request.timeout_seconds):
                 status, body = await self._post(
-                    "/api/chat", payload, http_timeout=timeout, limit=self._max_response_bytes
+                    self.chat_path, payload, http_timeout=timeout, limit=self._max_response_bytes
                 )
         except TimeoutError:
             return self._failure(
                 VisionErrorCode.TIMEOUT,
-                "ollama did not finish within the analysis deadline",
+                f"{self.name} did not finish within the analysis deadline",
                 started,
                 error_type="deadline",
             )
         except httpx.TimeoutException as exc:
             return self._failure(
                 VisionErrorCode.TIMEOUT,
-                "ollama request timed out",
+                f"{self.name} request timed out",
                 started,
                 error_type=type(exc).__name__,
             )
@@ -232,27 +235,27 @@ class OllamaVisionProvider:
             # record, and never an empty scene.
             return self._failure(
                 VisionErrorCode.SERVER_ERROR,
-                "could not reach ollama",
+                f"could not reach {self.name}",
                 started,
                 error_type=type(exc).__name__,
             )
         except _ResponseTooLarge:
             return self._failure(
                 VisionErrorCode.BAD_RESPONSE,
-                "ollama response exceeded the size limit",
+                f"{self.name} response exceeded the size limit",
                 started,
                 error_type="response_too_large",
             )
         except Exception as exc:  # anything else is still data, never a raise
             return self._failure(
                 VisionErrorCode.UNEXPECTED,
-                "unexpected error calling ollama",
+                f"unexpected error calling {self.name}",
                 started,
                 error_type=type(exc).__name__,
             )
 
         if status != 200:
-            code, message = _classify_status(status)
+            code, message = _classify_status(self.name, status)
             return self._failure(code, message, started, http_status=status)
 
         try:
@@ -271,7 +274,7 @@ class OllamaVisionProvider:
             observation=observation,
             provider=self.name,
             model=self._model,
-            prompt_version=OLLAMA_PROMPT_VERSION,
+            prompt_version=self.prompt_version,
             latency_ms=_elapsed_ms(started),
             # API cost only. A local model is not free -- hardware, electricity
             # and the memory it holds are real -- but none of it is billed per call.
@@ -311,7 +314,11 @@ class OllamaVisionProvider:
             # A reply whose only text is in message.thinking lands here too: a
             # reasoning trace is not an observation, however plausible it reads.
             raise _BadResponse("ollama response had no message content", usage)
+        return self._observation(content, usage), usage
 
+    @staticmethod
+    def _observation(content: str, usage: dict[str, int | None]) -> SceneObservation:
+        """Validate the model's text exactly as sent. Nothing is repaired."""
         try:
             parsed = json.loads(content)
         except ValueError:
@@ -319,10 +326,9 @@ class OllamaVisionProvider:
         if not isinstance(parsed, dict):
             raise _BadResponse("model output was not a JSON object", usage)
         try:
-            observation = SceneObservation.model_validate_json(content)
+            return SceneObservation.model_validate_json(content)
         except ValidationError:
             raise _BadResponse("model output did not match the observation schema", usage) from None
-        return observation, usage
 
     def _failure(
         self,
@@ -335,7 +341,7 @@ class OllamaVisionProvider:
         usage: dict[str, int | None] | None = None,
     ) -> VisionResult:
         logger.warning(
-            "vision.ollama.failed",
+            f"vision.{self.name}.failed",
             error_code=code.value,
             error_type=error_type,
             http_status=http_status,
@@ -345,7 +351,7 @@ class OllamaVisionProvider:
             status=VisionStatus.FAILED,
             provider=self.name,
             model=self._model,
-            prompt_version=OLLAMA_PROMPT_VERSION,
+            prompt_version=self.prompt_version,
             latency_ms=_elapsed_ms(started),
             error_code=code,
             error_message=message,
@@ -358,7 +364,11 @@ class OllamaVisionProvider:
     ) -> tuple[int, bytes]:
         """POST and read the body under a byte cap. Error bodies are not read."""
         async with self._client.stream(
-            "POST", f"{self._base_url}{path}", json=payload, timeout=http_timeout
+            "POST",
+            f"{self._base_url}{path}",
+            json=payload,
+            headers=self._headers,
+            timeout=http_timeout,
         ) as response:
             if response.status_code != 200:
                 return response.status_code, b""
@@ -468,41 +478,44 @@ async def _read_capped(response: httpx.Response, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def _classify_status(status: int) -> tuple[VisionErrorCode, str]:
+def _classify_status(server: str, status: int) -> tuple[VisionErrorCode, str]:
     """Map a non-200 status onto the shared vocabulary, with a fixed message.
 
     Only plausibly transient statuses are retryable. A missing model or an
     option the model does not support fails identically on every attempt.
     """
     if status == 429:
-        return VisionErrorCode.RATE_LIMITED, "ollama is busy (HTTP 429)"
+        return VisionErrorCode.RATE_LIMITED, f"{server} is busy (HTTP 429)"
     if status >= 500:
-        return VisionErrorCode.SERVER_ERROR, f"ollama server error (HTTP {status})"
+        return VisionErrorCode.SERVER_ERROR, f"{server} server error (HTTP {status})"
     if status in (401, 403):
-        return VisionErrorCode.AUTH, f"ollama refused authorization (HTTP {status})"
+        return VisionErrorCode.AUTH, f"{server} refused authorization (HTTP {status})"
     if status == 404:
         return (
             VisionErrorCode.UNEXPECTED,
-            "ollama returned HTTP 404: model not installed or endpoint missing",
+            f"{server} returned HTTP 404: model not installed or endpoint missing",
         )
     if status == 400:
         return (
             VisionErrorCode.UNEXPECTED,
-            "ollama rejected the request (HTTP 400): unsupported image, schema or "
+            f"{server} rejected the request (HTTP 400): unsupported image, schema or "
             "option for this model",
         )
-    return VisionErrorCode.UNEXPECTED, f"unexpected HTTP status from ollama ({status})"
+    return VisionErrorCode.UNEXPECTED, f"unexpected HTTP status from {server} ({status})"
 
 
 def _usage(envelope: dict[str, Any]) -> dict[str, int | None]:
-    def count(key: str) -> int | None:
-        value = envelope.get(key)
-        # bool is an int subclass; True is not a token count.
-        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-            return value
-        return None
+    return {
+        "input_tokens": _token_count(envelope.get("prompt_eval_count")),
+        "output_tokens": _token_count(envelope.get("eval_count")),
+    }
 
-    return {"input_tokens": count("prompt_eval_count"), "output_tokens": count("eval_count")}
+
+def _token_count(value: object) -> int | None:
+    # bool is an int subclass; True is not a token count.
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
 
 
 def _elapsed_ms(started: float) -> int:

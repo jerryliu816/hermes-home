@@ -217,6 +217,25 @@ What changes and what does not:
 - `cost_usd` is `0.0`: no per-call bill. Hardware, electricity and the memory
   the model holds are real costs that this column does not measure.
 
+### Using oMLX instead of Ollama
+
+oMLX serves only an OpenAI-compatible `/v1` API, so pointing `OLLAMA_BASE_URL`
+at it does not work; select the `omlx` provider:
+
+```bash
+OMLX_MODEL=<id from /v1/models> OMLX_PORT=<port> make vision-omlx CHECK=1
+OMLX_MODEL=<id from /v1/models> OMLX_PORT=<port> make vision-omlx
+```
+
+Rows record `provider=omlx` and `prompt_version=scene-v1+omlx-json-4`. The
+prompt, schema, deadline, retry and lease rules below are the same. A reply
+needs exactly one choice with `finish_reason` `stop`.
+
+If every analysis fails in a few milliseconds with HTTP 404, the selected
+server is up but no longer has `VISION_MODEL` -- typically a model removed, or
+moved to the other server, without switching the provider here. Run
+`docker compose exec -T hermes-home hermes-home vision check`.
+
 ### How a request is bounded
 
 One analysis attempt is one native `POST /api/chat` (`stream: false`) with the

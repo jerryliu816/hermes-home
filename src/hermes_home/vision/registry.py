@@ -28,7 +28,7 @@ def build_provider(settings: Settings) -> VisionProvider:
     if settings.vision_provider == "ollama":
         from hermes_home.vision.ollama import OllamaVisionProvider
 
-        settings.validate_ollama_selection()
+        settings.validate_local_selection()
         return OllamaVisionProvider(
             base_url=settings.ollama_base_url,
             model=settings.vision_model,
@@ -36,5 +36,16 @@ def build_provider(settings: Settings) -> VisionProvider:
             num_predict=settings.ollama_num_predict,
             think=settings.ollama_think,
             keep_alive=settings.ollama_keep_alive,
+        )
+    if settings.vision_provider == "omlx":
+        from hermes_home.vision.omlx import OmlxVisionProvider
+
+        settings.validate_local_selection()
+        return OmlxVisionProvider(
+            base_url=settings.omlx_base_url,
+            model=settings.vision_model,
+            max_tokens=settings.omlx_max_tokens,
+            think=settings.omlx_think,
+            api_key=settings.omlx_api_key,
         )
     raise ValueError(f"unknown VISION_PROVIDER: {settings.vision_provider!r}")
